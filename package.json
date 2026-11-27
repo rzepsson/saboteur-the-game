@@ -14,6 +14,8 @@
   "dependencies": {
     "@inlang/paraglide-js": "^2.19.0",
     "@inlang/paraglide-vite": "^1.4.0",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
     "@tailwindcss/vite": "^4.3.0",
     "convex": "^1.41.0",
     "framer-motion": "^12.40.0",
@@ -21,6 +23,8 @@
     "react-dom": "^19.2.6",
     "react-router-dom": "^7.17.0",
     "tailwindcss": "^4.3.0",
+    "three": "^0.187.0",
+    "three-blockbench": "^0.1.0",
     "zustand": "^5.0.14"
   },
   "devDependencies": {
@@ -28,6 +32,7 @@
     "@types/node": "^24.12.3",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.0.1",
     "eslint": "^10.3.0",
     "eslint-plugin-react-hooks": "^7.1.1",

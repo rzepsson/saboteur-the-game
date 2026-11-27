@@ -5,6 +5,7 @@ export type Player = {
   nickname: string;
   avatarId: number;
   isHost: boolean;
+  isBot?: boolean;
 };
 
 // L1: all fields required — schema always writes them, no runtime defaults needed

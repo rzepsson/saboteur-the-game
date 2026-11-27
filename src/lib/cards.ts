@@ -74,8 +74,51 @@ export function toolsOf(subtype: string): Tool[] {
   return all.filter((t) => subtype.includes(t));
 }
 
-export const TOOL_ICON: Record<Tool, string> = {
-  pickaxe: "⛏️",
-  lantern: "🏮",
-  cart: "🛒",
-};
+// ---------- card art ----------
+
+export type TunnelShape =
+  | "cross"
+  | "straight"
+  | "elbow"
+  | "tee"
+  | "dead_one"
+  | "dead_straight"
+  | "dead_elbow";
+
+// Base orientation of each rendered tunnel image (src/assets/cards/<shape>.png).
+const SHAPES: { shape: TunnelShape; edges: Edges; connected: boolean }[] = [
+  { shape: "cross", edges: e(true, true, true, true), connected: true },
+  { shape: "straight", edges: e(true, false, true, false), connected: true },
+  { shape: "elbow", edges: e(true, true, false, false), connected: true },
+  { shape: "tee", edges: e(true, true, true, false), connected: true },
+  { shape: "dead_one", edges: e(true, false, false, false), connected: false },
+  { shape: "dead_straight", edges: e(true, false, true, false), connected: false },
+  { shape: "dead_elbow", edges: e(true, true, false, false), connected: false },
+];
+
+const rotateCW = (x: Edges): Edges => ({
+  top: x.left,
+  right: x.top,
+  bottom: x.right,
+  left: x.bottom,
+});
+const sameEdges = (a: Edges, b: Edges) =>
+  a.top === b.top && a.right === b.right && a.bottom === b.bottom && a.left === b.left;
+
+// Which image draws this card and how far (degrees, clockwise) to turn it.
+export function tunnelArt(
+  subtype: string,
+  flipped: boolean,
+): { shape: TunnelShape; rotation: number } {
+  const target = getEdges(subtype, flipped);
+  const connected = isConnected(subtype);
+  for (const base of SHAPES) {
+    if (base.connected !== connected) continue;
+    let edges = base.edges;
+    for (let quarter = 0; quarter < 4; quarter++) {
+      if (sameEdges(edges, target)) return { shape: base.shape, rotation: quarter * 90 };
+      edges = rotateCW(edges);
+    }
+  }
+  return { shape: "cross", rotation: 0 };
+}

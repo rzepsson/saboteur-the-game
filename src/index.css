@@ -35,72 +35,182 @@ body {
   height: 100svh;
 }
 
-/* Keeps PNG sprites crisp when scaled */
-.pixel-sprite {
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
-}
-
-/* Subtle torch-light flicker — applied to the ambient glow layer */
-@keyframes torch-flicker {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  8% {
-    opacity: 0.92;
-  }
-  18% {
-    opacity: 0.98;
-  }
-  27% {
-    opacity: 0.84;
-  }
-  35% {
-    opacity: 0.97;
-  }
-  52% {
-    opacity: 0.89;
-  }
-  65% {
-    opacity: 1;
-  }
-  78% {
-    opacity: 0.9;
-  }
-  90% {
-    opacity: 0.96;
-  }
-}
-
-.torch-flicker {
-  animation: torch-flicker 5s ease-in-out infinite;
-}
-
 /* ─── Custom Scrollbar ────────────────────────────────────────
-   Matches the parchment/cave palette of the game UI.
+   Pixel scrollbar in the mine style: a dark groove with a wooden thumb.
    Applied via the `custom-scroll` utility class.
+   Chrome 121+ ignores ::-webkit-scrollbar once scrollbar-width/-color are
+   set, so the standard properties are only used where the webkit pseudo
+   elements don't exist (Firefox).
 ────────────────────────────────────────────────────────────── */
-.custom-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: #5a360a #ede0c0;
+@supports not selector(::-webkit-scrollbar) {
+  .custom-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: #7d4f27 #120903;
+  }
 }
 
 .custom-scroll::-webkit-scrollbar {
-  width: 8px;
+  width: 10px;
+  height: 10px;
+}
+
+.custom-scroll::-webkit-scrollbar-button {
+  display: none;
 }
 
 .custom-scroll::-webkit-scrollbar-track {
-  background: #ede0c0;
-  border-left: 2px solid #c69c6d;
+  background: #120903;
+  border: 2px solid #0b0602;
+  border-radius: 0;
 }
 
 .custom-scroll::-webkit-scrollbar-thumb {
-  background-color: #5a360a;
-  border-radius: 2px;
-  border: 1px solid #3e2406;
+  background: #7d4f27;
+  border: 2px solid #0b0602;
+  border-radius: 0;
+  box-shadow:
+    inset 2px 2px 0 #a3703c,
+    inset -2px -2px 0 #5c3717;
 }
 
 .custom-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: #704612;
+  background: #8b5a2b;
+}
+
+.custom-scroll::-webkit-scrollbar-thumb:active {
+  background: #a3703c;
+}
+
+.custom-scroll::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* ─── Mine UI kit (see the design canvas) ─────────────────────
+ * Dark earth panels framed in wood with iron rivets, chunky pixel buttons.
+ * Gold = your move / primary action, green = valid, red = sabotage. */
+.mine-panel {
+  position: relative;
+  background: #1c1007;
+  border: 2px solid #0b0602;
+  border-radius: 4px;
+  box-shadow:
+    inset 0 0 0 2px #6b4220,
+    0 6px 0 #0b0602;
+}
+.mine-panel::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  pointer-events: none;
+  background:
+    linear-gradient(#8e939a, #8e939a) 0 0 / 4px 4px no-repeat,
+    linear-gradient(#8e939a, #8e939a) 100% 0 / 4px 4px no-repeat,
+    linear-gradient(#8e939a, #8e939a) 0 100% / 4px 4px no-repeat,
+    linear-gradient(#8e939a, #8e939a) 100% 100% / 4px 4px no-repeat;
+}
+.mine-label {
+  font-size: 16px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: #c9ad85;
+}
+.mine-btn {
+  font-family: inherit;
+  font-size: 24px;
+  line-height: 1;
+  padding: 10px 18px 12px;
+  min-height: 48px;
+  border: 2px solid #0b0602;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  box-shadow:
+    inset 0 -4px 0 rgba(0, 0, 0, 0.28),
+    inset 0 2px 0 rgba(255, 255, 255, 0.22),
+    0 4px 0 #0b0602;
+  transition:
+    transform 80ms ease,
+    box-shadow 80ms ease,
+    filter 120ms ease;
+}
+.mine-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.mine-btn:active:not(:disabled) {
+  transform: translateY(4px);
+  box-shadow:
+    inset 0 -2px 0 rgba(0, 0, 0, 0.28),
+    inset 0 2px 0 rgba(255, 255, 255, 0.22),
+    0 0 0 #0b0602;
+}
+.mine-btn:disabled {
+  cursor: not-allowed;
+  filter: saturate(0.4) brightness(0.7);
+}
+.mine-btn:focus-visible,
+.mine-seg:focus-visible {
+  outline: 2px solid #f2b51f;
+  outline-offset: 2px;
+}
+.mine-btn-gold {
+  background: #f2b51f;
+  color: #1c1007;
+}
+.mine-btn-wood {
+  background: #7d4f27;
+  color: #f3e3c3;
+}
+.mine-btn-red {
+  background: #b8392a;
+  color: #fff5e8;
+}
+.mine-btn-ghost {
+  background: transparent;
+  color: #e6cfa6;
+  box-shadow: none;
+  border-color: #6b4220;
+}
+.mine-seg {
+  font-family: inherit;
+  font-size: 20px;
+  line-height: 1;
+  min-height: 40px;
+  padding: 8px 0 10px;
+  border: 2px solid #0b0602;
+  border-radius: 3px;
+  cursor: pointer;
+  background: #2a180a;
+  color: #e6cfa6;
+  box-shadow: inset 0 0 0 2px #4a2c12;
+}
+.mine-seg[aria-pressed="true"] {
+  background: #f2b51f;
+  color: #1c1007;
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.25);
+}
+.mine-seg:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.mine-seg[aria-pressed="true"]:disabled {
+  opacity: 1;
+}
+.mine-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: inherit;
+  font-size: 20px;
+  line-height: 1;
+  min-height: 40px;
+  padding: 8px 12px 9px;
+  background: rgba(42, 24, 10, 0.92);
+  border: 2px solid #0b0602;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 2px #4a2c12;
+  color: #f3e3c3;
+  white-space: nowrap;
 }

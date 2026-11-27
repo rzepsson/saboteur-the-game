@@ -39,23 +39,19 @@ export default function HowToPlayPanel() {
     return () => clearInterval(id);
   }, [current]);
 
+  const navButton = "mine-btn mine-btn-wood min-h-11 px-2.5 pb-2 pt-2";
+
   return (
-    <motion.div
+    <motion.section
       initial={{ opacity: 0, y: 24 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
-      className="flex flex-col lg:h-full bg-[#ede0c0] border-4 border-[#5a360a] rounded-xl shadow-[8px_8px_0px_rgba(0,0,0,0.6)] font-game overflow-hidden"
+      className="mine-panel flex shrink-0 flex-col gap-3 p-5 font-game sm:p-6"
+      aria-roledescription="carousel"
     >
-      {/* Header */}
-      <div className="flex bg-[#3e2406] px-5 sm:px-8 py-4 sm:py-5 border-b-4 border-[#5a360a] items-center gap-4 shrink-0">
-        <div className="w-4 h-4 bg-[#a67c52] shrink-0" />
-        <p className="text-[#e0c4a4] uppercase tracking-[0.15em] text-xl sm:text-2xl font-bold">
-          {m.how_to_play_title()}
-        </p>
-      </div>
+      <h2 className="mine-label m-0 font-normal">{m.how_to_play_title()}</h2>
 
-      {/* Tip content */}
-      <div className="flex-1 min-h-0 p-4 sm:p-6 lg:p-8 flex flex-col gap-4 sm:gap-6">
+      <div className="min-h-[120px]" aria-live="polite">
         <AnimatePresence mode="wait">
           <motion.div
             key={current}
@@ -63,65 +59,55 @@ export default function HowToPlayPanel() {
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: -20 }}
             transition={{ type: "spring", stiffness: 300, damping: 25 }}
-            className="flex flex-col gap-3 sm:gap-4"
+            className="flex flex-col gap-1.5"
           >
-            <p className="text-[#a67c52] uppercase tracking-[0.15em] font-bold text-lg sm:text-xl">
+            <p className="m-0 text-[16px] uppercase tracking-[0.12em] text-[#f2b51f]">
               {m.tip_step_prefix()} {tip.step}
             </p>
-            <h3 className="text-[#1e0e04] font-bold text-2xl sm:text-3xl leading-tight">
+            <h3 className="m-0 text-[28px] font-normal leading-tight text-[#f3e3c3]">
               {tip.titleFn()}
             </h3>
-            <p className="text-[#5a360a] font-bold text-xl sm:text-2xl leading-relaxed">
-              {tip.descFn()}
-            </p>
+            <p className="m-0 text-[20px] leading-snug text-[#c9ad85]">{tip.descFn()}</p>
           </motion.div>
         </AnimatePresence>
       </div>
 
-      {/* Navigation */}
-      <div className="p-4 sm:p-6 lg:p-8 pt-0 flex items-center gap-3 sm:gap-5 shrink-0">
-        <motion.button
-          initial={{ y: 0, boxShadow: "0px 4px 0px #5a360a" }}
-          whileHover={current > 0 ? { y: -2, boxShadow: "0px 6px 0px #5a360a" } : {}}
-          whileTap={current > 0 ? { y: 4, boxShadow: "0px 0px 0px #5a360a" } : {}}
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
           onClick={() => setCurrent((c) => Math.max(0, c - 1))}
           disabled={current === 0}
           aria-label="Previous tip"
-          className="w-12 h-12 sm:w-14 sm:h-14 flex items-center justify-center bg-[#f8f0e0] border-4 border-[#5a360a] rounded-lg text-[#5a360a] disabled:opacity-40 hover:text-[#22c55e] hover:border-[#22c55e] transition-colors cursor-pointer disabled:pointer-events-none shrink-0"
+          className={navButton}
         >
-          <PixelChevronLeft className="w-6 h-6 sm:w-8 sm:h-8" />
-        </motion.button>
-
-        <div className="flex-1 flex items-center justify-center gap-3">
+          <PixelChevronLeft className="h-5 w-5" />
+        </button>
+        <div className="flex flex-1 items-center justify-center gap-2">
           {TIPS.map((_, i) => (
-            <motion.button
+            <button
               key={i}
+              type="button"
               onClick={() => setCurrent(i)}
-              initial={{ y: 0, boxShadow: "0px 3px 0px #5a360a" }}
-              whileHover={{ y: -1, boxShadow: "0px 4px 0px #5a360a" }}
-              whileTap={{ y: 3, boxShadow: "0px 0px 0px #5a360a" }}
-              animate={{ width: i === current ? 48 : 24 }}
-              transition={{ duration: 0.2 }}
               aria-label={`Go to tip ${i + 1}`}
-              className={`h-5 sm:h-6 border-4 border-[#5a360a] rounded-sm cursor-pointer ${
-                i === current ? "bg-[#22c55e]" : "bg-[#dfc699]"
-              }`}
+              aria-current={i === current}
+              className="h-3 cursor-pointer border-2 border-[#0b0602] transition-[width] duration-200"
+              style={{
+                width: i === current ? 32 : 14,
+                background: i === current ? "#f2b51f" : "#4a2c12",
+              }}
             />
           ))}
         </div>
-
-        <motion.button
-          initial={{ y: 0, boxShadow: "0px 4px 0px #5a360a" }}
-          whileHover={current < TIPS.length - 1 ? { y: -2, boxShadow: "0px 6px 0px #5a360a" } : {}}
-          whileTap={current < TIPS.length - 1 ? { y: 4, boxShadow: "0px 0px 0px #5a360a" } : {}}
+        <button
+          type="button"
           onClick={() => setCurrent((c) => Math.min(TIPS.length - 1, c + 1))}
           disabled={current === TIPS.length - 1}
           aria-label="Next tip"
-          className="w-12 h-12 sm:w-14 sm:h-14 flex items-center justify-center bg-[#f8f0e0] border-4 border-[#5a360a] rounded-lg text-[#5a360a] disabled:opacity-40 hover:text-[#22c55e] hover:border-[#22c55e] transition-colors cursor-pointer disabled:pointer-events-none shrink-0"
+          className={navButton}
         >
-          <PixelChevronRight className="w-6 h-6 sm:w-8 sm:h-8" />
-        </motion.button>
+          <PixelChevronRight className="h-5 w-5" />
+        </button>
       </div>
-    </motion.div>
+    </motion.section>
   );
 }

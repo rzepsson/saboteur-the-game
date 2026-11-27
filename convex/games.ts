@@ -1,6 +1,6 @@
 import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -24,8 +24,31 @@ import {
   START_POSITION,
   validatePlacement,
 } from "./gameLogic";
+import { chooseBotMove } from "./botLogic";
 
 const ROUND_END_DELAY_MS = 12_000;
+// How long a bot "thinks" before moving (plus up to a second of jitter).
+const BOT_THINK_MS = 1_500;
+
+// Arm the timeout for a new turn, and let a bot move if it is theirs.
+async function scheduleTurn(
+  ctx: MutationCtx,
+  gameId: Id<"games">,
+  turnSerial: number,
+  turnSeconds: number,
+  botTurn: boolean,
+): Promise<void> {
+  await ctx.scheduler.runAfter(turnSeconds * 1000, internal.games.turnTimeout, {
+    gameId,
+    turnSerial,
+  });
+  if (botTurn) {
+    await ctx.scheduler.runAfter(BOT_THINK_MS + Math.random() * 1000, internal.games.botTurn, {
+      gameId,
+      turnSerial,
+    });
+  }
+}
 
 type Team = "miners" | "saboteurs";
 
@@ -215,10 +238,13 @@ async function dealRound(
     roundResult: undefined,
   });
 
-  await ctx.scheduler.runAfter(settings.turnTimeLimitSeconds * 1000, internal.games.turnTimeout, {
+  await scheduleTurn(
+    ctx,
     gameId,
-    turnSerial: newSerial,
-  });
+    newSerial,
+    settings.turnTimeLimitSeconds,
+    players[startingIndex]?.isBot === true,
+  );
 }
 
 // Award gold when the miners win.
@@ -427,10 +453,12 @@ async function finalizeMove(
       round: game.round,
     });
   } else {
-    await ctx.scheduler.runAfter(
-      room.settings.turnTimeLimitSeconds * 1000,
-      internal.games.turnTimeout,
-      { gameId, turnSerial: newSerial },
+    await scheduleTurn(
+      ctx,
+      gameId,
+      newSerial,
+      room.settings.turnTimeLimitSeconds,
+      players[newCurrent]?.isBot === true,
     );
   }
 }
@@ -511,6 +539,165 @@ const moveValidator = v.union(
   v.object({ kind: v.literal("pass"), cardId: v.id("gameCards") }),
 );
 
+type Move = Infer<typeof moveValidator>;
+
+// Validates and performs one move for `caller` (a person or a bot), then ends
+// the turn. Every check runs before the first write, so a rejected move
+// changes nothing.
+async function applyMove(
+  ctx: MutationCtx,
+  room: Doc<"rooms">,
+  game: Doc<"games">,
+  caller: Doc<"players">,
+  move: Move,
+): Promise<void> {
+  const card = await ctx.db.get(move.cardId);
+  if (
+    !card ||
+    card.gameId !== game._id ||
+    card.assignedTo !== caller._id ||
+    card.inFront === true ||
+    (card.type !== "tunnel" && card.type !== "action")
+  ) {
+    throw new Error("CARD_NOT_IN_HAND");
+  }
+
+  // Snapshot all cards for subtype lookups.
+  const allCards = await ctx.db
+    .query("gameCards")
+    .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
+    .collect();
+  const cardMap = new Map(allCards.map((c) => [c._id, c]));
+
+  const deck = [...game.deckCardIds];
+  const discard = [...game.discardPileCardIds];
+  const board = [...game.boardPlacements];
+  const goldDeck = [...game.goldDeckCardIds];
+  let goldWin = false;
+
+  switch (move.kind) {
+    case "place": {
+      if (!isPathCard(card.subtype)) throw new Error("INVALID_CARD_FOR_PLACE");
+      if ((caller.brokenTools ?? []).length > 0) throw new Error("HAS_BROKEN_TOOL");
+
+      const existing = game.boardPlacements.map((p) => ({
+        subtype: cardMap.get(p.cardId)?.subtype ?? "start",
+        x: p.x,
+        y: p.y,
+        flipped: p.flipped,
+      }));
+      const goalSubtypes = game.goalCardIds.map((id) => cardMap.get(id)?.subtype ?? GOAL_STONE);
+
+      const err = validatePlacement(
+        buildBoard(existing, goalSubtypes),
+        card.subtype,
+        move.flipped,
+        move.x,
+        move.y,
+      );
+      if (err) throw new Error(err);
+
+      board.push({ cardId: card._id, x: move.x, y: move.y, flipped: move.flipped });
+      await ctx.db.patch(card._id, { assignedTo: null });
+
+      const newBoard = buildBoard(
+        [...existing, { subtype: card.subtype, x: move.x, y: move.y, flipped: move.flipped }],
+        goalSubtypes,
+      );
+      const reached = reachedGoalIndexes(newBoard);
+      for (const gi of reached) {
+        const gid = game.goalCardIds[gi];
+        const gc = cardMap.get(gid);
+        if (gc && !gc.revealed) await ctx.db.patch(gid, { revealed: true });
+      }
+      const goldIndex = goalSubtypes.findIndex((s) => s === GOAL_GOLD);
+      goldWin = goldIndex !== -1 && reached.includes(goldIndex);
+      break;
+    }
+
+    case "broken": {
+      if (!isBrokenTool(card.subtype)) throw new Error("INVALID_CARD");
+      const tool = actionDef(card.subtype)?.tools?.[0];
+      if (!tool) throw new Error("INVALID_CARD");
+      const target = await ctx.db.get(move.targetPlayerId);
+      if (!target || target.roomId !== room._id) throw new Error("INVALID_TARGET");
+      const tBroken = target.brokenTools ?? [];
+      if (tBroken.includes(tool)) throw new Error("ALREADY_BROKEN");
+      if (tBroken.length >= 3) throw new Error("MAX_BROKEN_TOOLS");
+      await ctx.db.patch(target._id, { brokenTools: [...tBroken, tool] });
+      await ctx.db.patch(card._id, { assignedTo: target._id, inFront: true, revealed: true });
+      break;
+    }
+
+    case "repair": {
+      if (!isRepairTool(card.subtype)) throw new Error("INVALID_CARD");
+      const tools = actionDef(card.subtype)?.tools ?? [];
+      if (!tools.includes(move.tool)) throw new Error("CANNOT_FIX_TOOL");
+      const target = await ctx.db.get(move.targetPlayerId);
+      if (!target || target.roomId !== room._id) throw new Error("INVALID_TARGET");
+      const tBroken = target.brokenTools ?? [];
+      if (!tBroken.includes(move.tool)) throw new Error("NOT_BROKEN");
+      await ctx.db.patch(target._id, {
+        brokenTools: tBroken.filter((t) => t !== move.tool),
+      });
+      const brokenSubtype = `broken_${move.tool}`;
+      const front = await ctx.db
+        .query("gameCards")
+        .withIndex("by_gameId_and_assignedTo", (q) =>
+          q.eq("gameId", game._id).eq("assignedTo", target._id),
+        )
+        .collect();
+      const brokenCard = front.find((c) => c.inFront === true && c.subtype === brokenSubtype);
+      if (brokenCard) {
+        await ctx.db.patch(brokenCard._id, {
+          assignedTo: null,
+          inFront: false,
+          revealed: true,
+        });
+        discard.push(brokenCard._id);
+      }
+      await ctx.db.patch(card._id, { assignedTo: null, revealed: true });
+      discard.push(card._id);
+      break;
+    }
+
+    case "rockfall": {
+      if (card.subtype !== "rockfall") throw new Error("INVALID_CARD");
+      const idx = board.findIndex((p) => p.x === move.x && p.y === move.y);
+      if (idx === -1) throw new Error("NO_CARD_THERE");
+      const targetPlacement = board[idx];
+      const tc = cardMap.get(targetPlacement.cardId);
+      if (tc?.subtype === "start") throw new Error("CANNOT_REMOVE_START");
+      board.splice(idx, 1);
+      await ctx.db.patch(targetPlacement.cardId, { assignedTo: null, revealed: false });
+      discard.push(targetPlacement.cardId);
+      await ctx.db.patch(card._id, { assignedTo: null, revealed: true });
+      discard.push(card._id);
+      break;
+    }
+
+    case "map": {
+      if (card.subtype !== "map") throw new Error("INVALID_CARD");
+      if (move.goalIndex < 0 || move.goalIndex > 2) throw new Error("BAD_GOAL_INDEX");
+      const peeks = caller.peekedGoalIndexes ?? [];
+      if (!peeks.includes(move.goalIndex)) {
+        await ctx.db.patch(caller._id, { peekedGoalIndexes: [...peeks, move.goalIndex] });
+      }
+      await ctx.db.patch(card._id, { assignedTo: null, revealed: true });
+      discard.push(card._id);
+      break;
+    }
+
+    case "pass": {
+      await ctx.db.patch(card._id, { assignedTo: null, revealed: false });
+      discard.push(card._id);
+      break;
+    }
+  }
+
+  await finalizeMove(ctx, game._id, { deck, discard, board, goldDeck, goldWin });
+}
+
 export const playCard = mutation({
   args: { sessionId: v.string(), code: v.string(), move: moveValidator },
   handler: async (ctx, args) => {
@@ -534,152 +721,7 @@ export const playCard = mutation({
       throw new Error("NOT_YOUR_TURN");
     }
 
-    const card = await ctx.db.get(args.move.cardId);
-    if (
-      !card ||
-      card.gameId !== game._id ||
-      card.assignedTo !== caller._id ||
-      card.inFront === true ||
-      (card.type !== "tunnel" && card.type !== "action")
-    ) {
-      throw new Error("CARD_NOT_IN_HAND");
-    }
-
-    // Snapshot all cards for subtype lookups.
-    const allCards = await ctx.db
-      .query("gameCards")
-      .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
-      .collect();
-    const cardMap = new Map(allCards.map((c) => [c._id, c]));
-
-    const deck = [...game.deckCardIds];
-    const discard = [...game.discardPileCardIds];
-    const board = [...game.boardPlacements];
-    const goldDeck = [...game.goldDeckCardIds];
-    let goldWin = false;
-
-    const move = args.move;
-    switch (move.kind) {
-      case "place": {
-        if (!isPathCard(card.subtype)) throw new Error("INVALID_CARD_FOR_PLACE");
-        if ((caller.brokenTools ?? []).length > 0) throw new Error("HAS_BROKEN_TOOL");
-
-        const existing = game.boardPlacements.map((p) => ({
-          subtype: cardMap.get(p.cardId)?.subtype ?? "start",
-          x: p.x,
-          y: p.y,
-          flipped: p.flipped,
-        }));
-        const goalSubtypes = game.goalCardIds.map((id) => cardMap.get(id)?.subtype ?? GOAL_STONE);
-
-        const err = validatePlacement(
-          buildBoard(existing, goalSubtypes),
-          card.subtype,
-          move.flipped,
-          move.x,
-          move.y,
-        );
-        if (err) throw new Error(err);
-
-        board.push({ cardId: card._id, x: move.x, y: move.y, flipped: move.flipped });
-        await ctx.db.patch(card._id, { assignedTo: null });
-
-        const newBoard = buildBoard(
-          [...existing, { subtype: card.subtype, x: move.x, y: move.y, flipped: move.flipped }],
-          goalSubtypes,
-        );
-        const reached = reachedGoalIndexes(newBoard);
-        for (const gi of reached) {
-          const gid = game.goalCardIds[gi];
-          const gc = cardMap.get(gid);
-          if (gc && !gc.revealed) await ctx.db.patch(gid, { revealed: true });
-        }
-        const goldIndex = goalSubtypes.findIndex((s) => s === GOAL_GOLD);
-        goldWin = goldIndex !== -1 && reached.includes(goldIndex);
-        break;
-      }
-
-      case "broken": {
-        if (!isBrokenTool(card.subtype)) throw new Error("INVALID_CARD");
-        const tool = actionDef(card.subtype)?.tools?.[0];
-        if (!tool) throw new Error("INVALID_CARD");
-        const target = await ctx.db.get(move.targetPlayerId);
-        if (!target || target.roomId !== room._id) throw new Error("INVALID_TARGET");
-        const tBroken = target.brokenTools ?? [];
-        if (tBroken.includes(tool)) throw new Error("ALREADY_BROKEN");
-        if (tBroken.length >= 3) throw new Error("MAX_BROKEN_TOOLS");
-        await ctx.db.patch(target._id, { brokenTools: [...tBroken, tool] });
-        await ctx.db.patch(card._id, { assignedTo: target._id, inFront: true, revealed: true });
-        break;
-      }
-
-      case "repair": {
-        if (!isRepairTool(card.subtype)) throw new Error("INVALID_CARD");
-        const tools = actionDef(card.subtype)?.tools ?? [];
-        if (!tools.includes(move.tool)) throw new Error("CANNOT_FIX_TOOL");
-        const target = await ctx.db.get(move.targetPlayerId);
-        if (!target || target.roomId !== room._id) throw new Error("INVALID_TARGET");
-        const tBroken = target.brokenTools ?? [];
-        if (!tBroken.includes(move.tool)) throw new Error("NOT_BROKEN");
-        await ctx.db.patch(target._id, {
-          brokenTools: tBroken.filter((t) => t !== move.tool),
-        });
-        const brokenSubtype = `broken_${move.tool}`;
-        const front = await ctx.db
-          .query("gameCards")
-          .withIndex("by_gameId_and_assignedTo", (q) =>
-            q.eq("gameId", game._id).eq("assignedTo", target._id),
-          )
-          .collect();
-        const brokenCard = front.find((c) => c.inFront === true && c.subtype === brokenSubtype);
-        if (brokenCard) {
-          await ctx.db.patch(brokenCard._id, {
-            assignedTo: null,
-            inFront: false,
-            revealed: true,
-          });
-          discard.push(brokenCard._id);
-        }
-        await ctx.db.patch(card._id, { assignedTo: null, revealed: true });
-        discard.push(card._id);
-        break;
-      }
-
-      case "rockfall": {
-        if (card.subtype !== "rockfall") throw new Error("INVALID_CARD");
-        const idx = board.findIndex((p) => p.x === move.x && p.y === move.y);
-        if (idx === -1) throw new Error("NO_CARD_THERE");
-        const targetPlacement = board[idx];
-        const tc = cardMap.get(targetPlacement.cardId);
-        if (tc?.subtype === "start") throw new Error("CANNOT_REMOVE_START");
-        board.splice(idx, 1);
-        await ctx.db.patch(targetPlacement.cardId, { assignedTo: null, revealed: false });
-        discard.push(targetPlacement.cardId);
-        await ctx.db.patch(card._id, { assignedTo: null, revealed: true });
-        discard.push(card._id);
-        break;
-      }
-
-      case "map": {
-        if (card.subtype !== "map") throw new Error("INVALID_CARD");
-        if (move.goalIndex < 0 || move.goalIndex > 2) throw new Error("BAD_GOAL_INDEX");
-        const peeks = caller.peekedGoalIndexes ?? [];
-        if (!peeks.includes(move.goalIndex)) {
-          await ctx.db.patch(caller._id, { peekedGoalIndexes: [...peeks, move.goalIndex] });
-        }
-        await ctx.db.patch(card._id, { assignedTo: null, revealed: true });
-        discard.push(card._id);
-        break;
-      }
-
-      case "pass": {
-        await ctx.db.patch(card._id, { assignedTo: null, revealed: false });
-        discard.push(card._id);
-        break;
-      }
-    }
-
-    await finalizeMove(ctx, game._id, { deck, discard, board, goldDeck, goldWin });
+    await applyMove(ctx, room, game, caller, args.move);
     return null;
   },
 });
@@ -690,6 +732,8 @@ export const turnTimeout = internalMutation({
   handler: async (ctx, args) => {
     const game = await ctx.db.get(args.gameId);
     if (!game || game.status !== "playing" || game.turnSerial !== args.turnSerial) return;
+    // Everyone left and the room was cleaned up: let the game lapse quietly.
+    if (!(await ctx.db.get(game.roomId))) return;
 
     const callerId = game.playerOrder[game.currentPlayerIndex];
     const discard = [...game.discardPileCardIds];
@@ -715,6 +759,69 @@ export const turnTimeout = internalMutation({
       goldDeck: [...game.goldDeckCardIds],
       goldWin: false,
     });
+  },
+});
+
+// A bot's move: build what it can see, let botLogic decide, apply it like a
+// person's move. Falls back to discarding if the chosen move is refused.
+export const botTurn = internalMutation({
+  args: { gameId: v.id("games"), turnSerial: v.number() },
+  handler: async (ctx, args) => {
+    const game = await ctx.db.get(args.gameId);
+    if (!game || game.status !== "playing" || game.turnSerial !== args.turnSerial) return null;
+    const room = await ctx.db.get(game.roomId);
+    const bot = await ctx.db.get(game.playerOrder[game.currentPlayerIndex]);
+    if (!room || !bot || !bot.isBot) return null;
+
+    const allCards = await ctx.db
+      .query("gameCards")
+      .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
+      .collect();
+    const cardMap = new Map(allCards.map((c) => [c._id, c]));
+    const hand = allCards.filter(
+      (c) =>
+        c.assignedTo === bot._id &&
+        (c.type === "tunnel" || c.type === "action") &&
+        c.inFront !== true,
+    );
+
+    const peeks = bot.peekedGoalIndexes ?? [];
+    const knownGoals: Record<number, "gold" | "stone"> = {};
+    game.goalCardIds.forEach((id, i) => {
+      const goal = cardMap.get(id);
+      if (goal && (goal.revealed || peeks.includes(i)))
+        knownGoals[i] = goal.subtype === GOAL_GOLD ? "gold" : "stone";
+    });
+
+    const players = await loadPlayersInOrder(ctx, game.playerOrder);
+    const others = players
+      .filter((p): p is Doc<"players"> => p !== null && p._id !== bot._id)
+      .map((p) => ({ id: p._id as string, broken: p.brokenTools ?? [] }));
+
+    const move = chooseBotMove({
+      role: bot.role ?? null,
+      myId: bot._id,
+      myBroken: bot.brokenTools ?? [],
+      hand: hand.map((c) => ({ id: c._id, subtype: c.subtype })),
+      placements: game.boardPlacements.map((p) => ({
+        subtype: cardMap.get(p.cardId)?.subtype ?? "start",
+        x: p.x,
+        y: p.y,
+        flipped: p.flipped,
+      })),
+      goalSubtypes: game.goalCardIds.map((id) => cardMap.get(id)?.subtype ?? GOAL_STONE),
+      knownGoals,
+      others,
+      random: Math.random,
+    });
+    if (!move) return null;
+
+    try {
+      await applyMove(ctx, room, game, bot, move as Move);
+    } catch {
+      await applyMove(ctx, room, game, bot, { kind: "pass", cardId: hand[0]._id });
+    }
+    return null;
   },
 });
 
@@ -855,6 +962,7 @@ export const getGameState = query({
           nickname: "—",
           avatarId: 1,
           isHost: false,
+          isBot: false,
           handCount: 0,
           brokenTools: [] as string[],
           role: null as "miner" | "saboteur" | null,
@@ -872,6 +980,7 @@ export const getGameState = query({
         nickname: p.nickname,
         avatarId: p.avatarId,
         isHost: p.isHost,
+        isBot: p.isBot ?? false,
         handCount,
         brokenTools: p.brokenTools ?? [],
         role: rolesRevealed ? (p.role ?? null) : null,

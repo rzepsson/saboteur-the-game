@@ -7,14 +7,18 @@ import type { Id } from "../../convex/_generated/dataModel.js";
 import { useTranslation } from "../lib/locale.js";
 import { getSessionId } from "../lib/session.js";
 import { actionKind, isPathCard, type Tool } from "../lib/cards.js";
-import { cellKey, computePlaceableCells } from "../lib/board.js";
+import { validCells } from "../lib/placement.js";
 import { useCountdown } from "../lib/useCountdown.js";
-import { GameBoard, type BoardMode } from "../components/game/GameBoard.js";
+import { useMediaQuery } from "../lib/useMediaQuery.js";
+import type { BoardMode } from "../components/game/GameBoard.js";
+import { Board } from "../components/board3d/Board.js";
 import { GameBackground } from "../components/game/GameBackground.js";
 import { CenterCard } from "../components/game/CenterCard.js";
-import { GameTopBar } from "../components/game/GameTopBar.js";
-import { PlayersStrip } from "../components/game/PlayersStrip.js";
-import { HandBar } from "../components/game/HandBar.js";
+import { GameHeader } from "../components/game/GameHeader.js";
+import { PlayersPanel } from "../components/game/PlayersPanel.js";
+import { HandDock } from "../components/game/HandDock.js";
+import { GoalsPanel, LatestLogLine, LogPanel } from "../components/game/SidePanels.js";
+import { useEventLog } from "../components/game/useEventLog.js";
 import { RoundEndOverlay } from "../components/game/RoundEndOverlay.js";
 import { FinishedOverlay } from "../components/game/FinishedOverlay.js";
 import type { SelectedKind } from "../components/game/types.js";
@@ -73,6 +77,32 @@ export default function GamePage() {
   }, [error]);
 
   const remaining = useCountdown(state?.turnDeadline ?? 0, state?.status === "playing");
+  const compact = !useMediaQuery("(min-width: 1024px)");
+  const log = useEventLog(state);
+
+  // Keyboard: R flips the held tunnel, Esc puts the card back, 1–9 pick a card.
+  const hand = myHand?.hand;
+  const canAct = !!myHand?.isMyTurn && state?.status === "playing";
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === "Escape") {
+        setSelectedCardId(null);
+        setFlipped(false);
+        setRepairTarget(null);
+      } else if (e.key === "r" || e.key === "R") {
+        setFlipped((f) => !f);
+      } else if (canAct && hand && /^[1-9]$/.test(e.key)) {
+        const card = hand[Number(e.key) - 1];
+        if (!card) return;
+        setRepairTarget(null);
+        setFlipped(false);
+        setSelectedCardId((prev) => (prev === card._id ? null : card._id));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [canAct, hand]);
 
   // Loading
   if (
@@ -107,13 +137,20 @@ export default function GamePage() {
           ? "map"
           : "idle";
 
+  // Only cells the held card really fits (server rules), none with a broken tool.
+  const myBroken = state.players.find((p) => p._id === myRole.myPlayerId)?.brokenTools ?? [];
   const placeable =
-    boardMode === "place"
-      ? computePlaceableCells([
-          ...state.board.map((p) => cellKey(p.x, p.y)),
-          ...state.goals.map((g) => cellKey(g.x, g.y)),
-        ])
+    boardMode === "place" && selectedCard && myBroken.length === 0
+      ? validCells(state.board, state.goals, selectedCard.subtype, flipped)
       : new Set<string>();
+  const placeBlocked =
+    boardMode !== "place"
+      ? null
+      : myBroken.length > 0
+        ? "broken"
+        : placeable.size === 0
+          ? "nofit"
+          : null;
 
   const peekedMap: Record<number, string> = {};
   for (const p of myRole.peekedGoals) peekedMap[p.index] = p.subtype;
@@ -121,6 +158,12 @@ export default function GamePage() {
   const targetMode = selectedKind === "broken" || selectedKind === "repair";
   const currentPlayer = state.players.find((p) => p._id === state.currentPlayerId);
   const currentPlayerName = currentPlayer?.nickname ?? "—";
+  const turnSeconds = room?.settings.turnTimeLimitSeconds ?? 60;
+
+  // Screen edges the HTML panels cover; the board frames itself in the rest.
+  const insets = compact
+    ? { top: 150, right: 0, bottom: 250, left: 0 }
+    : { top: 100, right: 288, bottom: 236, left: 288 };
 
   const clearSelection = () => {
     setSelectedCardId(null);
@@ -159,39 +202,26 @@ export default function GamePage() {
   };
 
   return (
-    <div className="relative h-svh flex flex-col font-game overflow-hidden">
+    <div className="fixed inset-0 z-20 overflow-hidden font-game text-[#f3e3c3]">
       <GameBackground />
 
-      <GameTopBar
-        round={state.round}
-        numberOfRounds={state.numberOfRounds}
-        deckCount={state.deckCount}
-        status={state.status}
-        isMyTurn={isMyTurn}
-        currentPlayerName={currentPlayerName}
-        remaining={remaining}
-        myRole={myRole.role}
-      />
-
-      <PlayersStrip
-        players={state.players}
-        currentPlayerId={state.currentPlayerId}
-        myPlayerId={myRole.myPlayerId}
-        myRole={myRole.role}
-        rolesRevealed={rolesRevealed}
-        targetMode={targetMode}
-        isMyTurn={isMyTurn}
-        repairTarget={repairTarget}
-        onTargetPlayer={onTargetPlayer}
-      />
-
-      <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center">
-        <GameBoard
+      <div
+        className="absolute inset-0 z-10 flex items-center justify-center"
+        style={{ padding: `${insets.top}px ${insets.right}px ${insets.bottom}px ${insets.left}px` }}
+      >
+        <Board
           placements={state.board}
           goals={state.goals}
           peekedMap={peekedMap}
           mode={boardMode}
           placeable={placeable}
+          ghost={
+            selectedKind === "place" && selectedCard
+              ? { subtype: selectedCard.subtype, flipped }
+              : null
+          }
+          insets={insets}
+          round={state.round}
           onPlace={(x, y) =>
             selectedCard && void doPlay({ kind: "place", cardId: selectedCard._id, x, y, flipped })
           }
@@ -204,6 +234,52 @@ export default function GamePage() {
         />
       </div>
 
+      <GameHeader
+        round={state.round}
+        numberOfRounds={state.numberOfRounds}
+        deckCount={state.deckCount}
+        status={state.status}
+        isMyTurn={isMyTurn}
+        currentPlayerName={currentPlayerName}
+        remaining={remaining}
+        turnSeconds={turnSeconds}
+        myRole={myRole.role}
+        compact={compact}
+      />
+
+      <div
+        className={
+          compact
+            ? "pointer-events-none absolute inset-x-0 top-[68px] z-20"
+            : "custom-scroll pointer-events-none absolute left-6 top-[100px] z-20 max-h-[calc(100%-340px)] w-[256px] overflow-y-auto"
+        }
+      >
+        <PlayersPanel
+          players={state.players}
+          currentPlayerId={state.currentPlayerId}
+          myPlayerId={myRole.myPlayerId}
+          myRole={myRole.role}
+          rolesRevealed={rolesRevealed}
+          targetMode={targetMode}
+          isMyTurn={isMyTurn}
+          repairTarget={repairTarget}
+          timerFraction={Math.max(0, Math.min(1, remaining / turnSeconds))}
+          compact={compact}
+          onTargetPlayer={onTargetPlayer}
+        />
+      </div>
+
+      {compact ? (
+        <div className="pointer-events-none absolute inset-x-3 bottom-[226px] z-20 flex justify-center">
+          <LatestLogLine entry={log[0]} />
+        </div>
+      ) : (
+        <div className="pointer-events-none absolute bottom-[250px] right-6 top-[100px] z-20 flex w-[256px] flex-col gap-4">
+          <GoalsPanel goals={state.goals} peekedMap={peekedMap} />
+          <LogPanel entries={log} />
+        </div>
+      )}
+
       {/* Error toast */}
       <AnimatePresence>
         {error && (
@@ -211,23 +287,25 @@ export default function GamePage() {
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
-            className="absolute bottom-44 left-1/2 -translate-x-1/2 z-30 bg-red-700 text-white font-bold px-5 py-2 rounded-lg border-2 border-red-900 shadow-lg"
+            role="alert"
+            className="absolute bottom-[270px] left-1/2 z-30 -translate-x-1/2 rounded-[4px] border-2 border-[#0b0602] bg-[#b8392a] px-5 py-2 text-[20px] text-[#fff5e8] shadow-[0_4px_0_#0b0602]"
           >
             {error}
           </motion.div>
         )}
       </AnimatePresence>
 
-      <HandBar
+      <HandDock
         hand={myHand.hand}
         selectedCardId={selectedCardId}
-        selectedCard={selectedCard}
         selectedKind={selectedKind}
         flipped={flipped}
         isMyTurn={isMyTurn}
         repairTarget={repairTarget}
         players={state.players}
         currentPlayerName={currentPlayerName}
+        placeBlocked={placeBlocked}
+        compact={compact}
         onSelect={handleSelect}
         onFlip={() => setFlipped((f) => !f)}
         onPass={() => selectedCard && void doPlay({ kind: "pass", cardId: selectedCard._id })}

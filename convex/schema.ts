@@ -22,6 +22,8 @@ export default defineSchema({
     nickname: v.string(),
     avatarId: v.number(),
     isHost: v.boolean(),
+    // Server-driven player added by the host; never heartbeats, never hosts.
+    isBot: v.optional(v.boolean()),
     lastHeartbeat: v.number(),
     // Game state — optional because lobby players exist before a game starts.
     // startGame initializes these for every player in the room.

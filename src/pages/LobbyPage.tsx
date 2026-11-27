@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useQuery, useMutation } from "convex/react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { api } from "../../convex/_generated/api.js";
 import type { Id } from "../../convex/_generated/dataModel.js";
-import { PlayerCard } from "../components/game/PlayerCard.js";
-import { RoomCodeBar } from "../components/game/RoomCodeBar.js";
-import { SettingsPanel } from "../components/game/SettingsPanel.js";
+import { LobbySettings } from "../components/lobby/LobbySettings.js";
+import { LobbyStage } from "../components/lobby/LobbyStage.js";
+import { RoomCodePanel } from "../components/lobby/RoomCodePanel.js";
+import { LanguageSwitcher } from "../components/LanguageSwitcher.js";
 import { useTranslation } from "../lib/locale.js";
 import { getSessionId } from "../lib/session.js";
-import playSrc from "../assets/icons/Play.svg";
-import exitSrc from "../assets/icons/Exit.svg";
 
 const HEARTBEAT_INTERVAL_MS = 10_000;
 
@@ -31,6 +30,7 @@ export default function LobbyPage() {
   const kickPlayer = useMutation(api.rooms.kickPlayer);
   const transferHost = useMutation(api.rooms.transferHost);
   const startGame = useMutation(api.games.startGame);
+  const addBot = useMutation(api.rooms.addBot);
 
   const [kickingPlayer, setKickingPlayer] = useState<Id<"players"> | null>(null);
   const [transferringTo, setTransferringTo] = useState<Id<"players"> | null>(null);
@@ -78,6 +78,15 @@ export default function LobbyPage() {
       void navigate(`/game/${room.code}`, { replace: true });
     }
   }, [room, navigate]);
+
+  const [addingBot, setAddingBot] = useState(false);
+  const handleAddBot = () => {
+    if (!room || addingBot) return;
+    setAddingBot(true);
+    addBot({ sessionId, roomId: room._id })
+      .catch(console.error)
+      .finally(() => setAddingBot(false));
+  };
 
   const handleStart = () => {
     if (!canStart || starting) return;
@@ -153,128 +162,108 @@ export default function LobbyPage() {
     );
   }
 
+  const sceneLabels = {
+    you: m.lobby_you_badge(),
+    host: m.lobby_host_badge(),
+    bot: m.lobby_bot_badge(),
+    freeSeat: m.lobby_free_seat(),
+    addBot: m.lobby_add_bot(),
+    makeHost: m.lobby_make_host(),
+    kick: m.lobby_kick(),
+    confirm: m.lobby_confirm_action(),
+  };
+  const roomFull = playerCount >= room.settings.maxPlayers;
+
   return (
-    <div className="relative h-svh flex flex-col items-center px-3 sm:px-4 pt-4 sm:pt-6 pb-4 sm:pb-5 gap-3 sm:gap-5 overflow-hidden font-game">
-      {/* Room code */}
-      <motion.div
-        initial={{ opacity: 0, y: -16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-        className="relative z-10 shrink-0"
+    <div className="fixed inset-0 z-20 flex flex-col bg-[#0b0602] font-game text-[#f3e3c3] lg:flex-row">
+      <section
+        aria-label={m.lobby_scene_subtitle()}
+        className="relative h-[44svh] shrink-0 lg:h-auto lg:min-w-0 lg:flex-1"
       >
-        <RoomCodeBar code={room.code} />
-      </motion.div>
-
-      {/*
-       * Mobile : single scrollable column (overflow-y-auto on this wrapper).
-       *          Player list and settings expand to natural height, no inner scroll.
-       * Desktop: two-column flex-row. Each column manages its own inner overflow.
-       */}
-      <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0.05 }}
-        className="relative z-10 w-full max-w-3xl flex-1 min-h-0 flex flex-col lg:flex-row gap-4 overflow-y-auto lg:overflow-hidden custom-scroll"
-      >
-        {/* Player list */}
-        <div className="flex flex-col bg-[#ede0c0] border-4 border-[#5a360a] rounded-xl shadow-[6px_6px_0px_rgba(0,0,0,0.5)] overflow-hidden lg:flex-[1.3] lg:min-h-0 shrink-0 lg:shrink">
-          <div className="bg-[#3e2406] px-4 sm:px-5 py-3 flex items-center justify-between shrink-0">
-            <h2 className="text-[#f0dfc0] font-bold text-xl sm:text-2xl uppercase tracking-wider">
-              {m.lobby_players_title()}
-            </h2>
-            <span className="text-[#a67c52] font-bold text-xl sm:text-2xl">
-              {playerCount}/{room.settings.maxPlayers}
+        <LobbyStage
+          players={room.players}
+          myPlayerId={myPlayer?._id ?? null}
+          maxPlayers={room.settings.maxPlayers}
+          isHost={isHost}
+          labels={sceneLabels}
+          onMakeHost={(id) => !transferringTo && handleTransferHost(id)}
+          onKick={(id) => !kickingPlayer && handleKick(id)}
+          onAddBot={isHost && !roomFull ? handleAddBot : undefined}
+        />
+        <div className="pointer-events-none absolute left-4 top-3 flex flex-col gap-1 lg:left-8 lg:top-6">
+          <span className="text-[40px] leading-none text-[#f2b51f] lg:text-[48px]">Saboteur</span>
+          <span className="hidden text-[16px] text-[#c9ad85] sm:inline lg:text-[20px]">
+            {m.lobby_scene_subtitle()} ({playerCount}/{room.settings.maxPlayers})
+          </span>
+        </div>
+        <div className="absolute right-3 top-3 lg:right-6 lg:top-6">
+          <LanguageSwitcher floating={false} />
+        </div>
+        {isHost && (
+          <button
+            type="button"
+            className="mine-btn mine-btn-wood absolute bottom-3 left-3 min-h-11 px-3.5 pb-2.5 pt-2 text-[20px] lg:bottom-6 lg:left-8"
+            onClick={handleAddBot}
+            disabled={roomFull || addingBot}
+          >
+            <span aria-hidden="true" className="text-[24px] leading-none">
+              +
             </span>
-          </div>
+            {m.lobby_add_bot()}
+          </button>
+        )}
+      </section>
 
-          {/* Mobile: natural height | Desktop: inner scroll */}
-          <div className="p-3 sm:p-4 flex flex-col gap-3 lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:custom-scroll">
-            <AnimatePresence>
-              {room.players.map((player) => {
-                const isSelf = player._id === myPlayer?._id;
-                const isBeingKicked = kickingPlayer === player._id;
-                const isReceivingHost = transferringTo === player._id;
-                return (
-                  <PlayerCard
-                    key={player._id}
-                    player={player}
-                    isSelf={isSelf}
-                    onKick={
-                      isHost && !isSelf && !isBeingKicked ? () => handleKick(player._id) : undefined
-                    }
-                    onTransferHost={
-                      isHost && !isSelf && !isReceivingHost
-                        ? () => handleTransferHost(player._id)
-                        : undefined
-                    }
-                  />
-                );
-              })}
-            </AnimatePresence>
-          </div>
-        </div>
+      <motion.aside
+        initial={{ opacity: 0, x: 24 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        className="mine-panel custom-scroll m-3 mt-0 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-5 lg:m-0 lg:w-[440px] lg:flex-none lg:rounded-none lg:p-7 [@media(max-height:800px)]:gap-3 lg:[@media(max-height:800px)]:p-5"
+      >
+        <RoomCodePanel
+          code={room.code}
+          onLeave={() => void handleLeave()}
+          leaveLabel={m.lobby_leave_button()}
+        />
+        <div className="h-0.5 shrink-0 bg-[#4a2c12]" />
+        <LobbySettings room={room} isHost={isHost} sessionId={sessionId} />
 
-        {/* Right column: settings + action buttons */}
-        <div className="flex flex-col gap-3 sm:gap-4 lg:flex-1 lg:min-h-0">
-          {/* Settings — on desktop inner-scrollable (scroll is inside the card itself) */}
-          <div className="lg:flex-1 lg:min-h-0 lg:flex lg:flex-col">
-            <SettingsPanel room={room} isHost={isHost} sessionId={sessionId} />
-          </div>
-
-          {/* Action buttons */}
-          <div className="flex flex-col gap-3 shrink-0">
-            {isHost ? (
-              <>
-                {!canStart && (
-                  <p className="text-center text-[#f0dfc0] font-bold text-lg sm:text-xl [text-shadow:0_2px_6px_rgba(0,0,0,1),0_1px_3px_rgba(0,0,0,0.9)]">
-                    {m.lobby_min_players_hint()}
-                  </p>
-                )}
-                <motion.button
-                  initial={{ y: 0, boxShadow: "0px 6px 0px #166534" }}
-                  whileHover={
-                    canStart ? { y: -2, boxShadow: "0px 8px 0px #166534", scale: 1.01 } : {}
-                  }
-                  whileTap={canStart ? { y: 6, boxShadow: "0px 0px 0px #166534", scale: 0.98 } : {}}
-                  disabled={!canStart || starting}
-                  onClick={handleStart}
-                  className="w-full py-4 sm:py-5 uppercase tracking-[0.15em] cursor-pointer flex items-center justify-center gap-3 text-white font-bold text-2xl sm:text-3xl rounded-xl bg-[#22c55e] border-4 border-[#14532d] disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
+        <div className="mt-auto flex flex-col gap-2 pt-1">
+          {isHost ? (
+            <>
+              {!canStart && (
+                <p className="m-0 text-center text-[20px] text-[#ff9b3d]">
+                  {m.lobby_min_players_hint()}
+                </p>
+              )}
+              <button
+                type="button"
+                className="mine-btn mine-btn-gold min-h-14 text-[28px]"
+                disabled={!canStart || starting}
+                onClick={handleStart}
+              >
+                {starting ? m.game_starting() : m.lobby_start_button()}
+                <svg
+                  viewBox="0 0 16 16"
+                  width="22"
+                  height="22"
+                  shapeRendering="crispEdges"
+                  aria-hidden="true"
                 >
-                  {starting ? m.game_starting() : m.lobby_start_button()}
-                  <img
-                    src={playSrc}
-                    alt=""
-                    aria-hidden="true"
-                    className="h-5 sm:h-6 w-auto shrink-0"
-                    style={{ imageRendering: "pixelated" }}
+                  <path
+                    fill="currentColor"
+                    d="M4 2h2v12H4zM6 3h2v10H6zM8 4h2v8H8zM10 5h2v6h-2zM12 7h1v2h-1z"
                   />
-                </motion.button>
-              </>
-            ) : (
-              <div className="w-full py-4 sm:py-5 text-center text-[#a67c52] font-bold text-xl sm:text-2xl rounded-xl bg-[#ede0c0] border-4 border-[#c69c6d]">
-                {m.lobby_waiting_label()}
-              </div>
-            )}
-
-            <motion.button
-              initial={{ y: 0, boxShadow: "0px 4px 0px #3e2406" }}
-              whileHover={{ y: -1, boxShadow: "0px 5px 0px #3e2406", scale: 1.01 }}
-              whileTap={{ y: 4, boxShadow: "0px 0px 0px #3e2406", scale: 0.98 }}
-              onClick={() => void handleLeave()}
-              className="w-full py-3 uppercase tracking-[0.15em] cursor-pointer flex items-center justify-center gap-3 text-[#f0dfc0] font-bold text-xl sm:text-2xl rounded-xl bg-[#5a360a] border-4 border-[#3e2406] transition-opacity"
-            >
-              <img
-                src={exitSrc}
-                alt=""
-                aria-hidden="true"
-                className="h-5 sm:h-6 w-auto shrink-0"
-                style={{ imageRendering: "pixelated" }}
-              />
-              {m.lobby_leave_button()}
-            </motion.button>
-          </div>
+                </svg>
+              </button>
+            </>
+          ) : (
+            <p className="m-0 rounded-[4px] border-2 border-dashed border-[#6b4220] px-4 py-3 text-center text-[24px] text-[#c9ad85]">
+              {m.lobby_waiting_label()}
+            </p>
+          )}
         </div>
-      </motion.div>
+      </motion.aside>
     </div>
   );
 }

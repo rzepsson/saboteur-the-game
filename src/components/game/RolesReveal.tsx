@@ -1,26 +1,40 @@
+import { getAvatarUrl } from "../../lib/avatar.js";
 import { useGameLabels } from "./labels.js";
 import type { PublicPlayer } from "./types.js";
 
-// Lists every player with their revealed role — shown on the round-end screen.
+// Every dwarf with their role turned face up — shown on the round-end screen.
 export function RolesReveal({ players }: { players: PublicPlayer[] }) {
   const { roleLabel } = useGameLabels();
   return (
-    <div className="flex flex-col gap-1 w-full my-2">
-      {players.map((p) => (
-        <div
-          key={p._id}
-          className="flex items-center justify-between bg-[#f8f0e0] border-2 border-[#c69c6d] rounded-lg px-3 py-1.5"
-        >
-          <span className="font-bold text-[#1e0e04] truncate">{p.nickname}</span>
-          <span
-            className={`font-bold text-sm px-2 rounded ${
-              p.role === "saboteur" ? "text-red-700" : "text-[#15803d]"
-            }`}
+    <ul className="m-0 grid w-full list-none grid-cols-2 gap-2 p-0 sm:grid-cols-3">
+      {players.map((p) => {
+        const sab = p.role === "saboteur";
+        return (
+          <li
+            key={p._id}
+            className="flex items-center gap-2 rounded-[4px] border-2 border-[#0b0602] p-1.5 text-left"
+            style={{
+              background: sab ? "#3a120c" : "#2a180a",
+              boxShadow: `inset 0 0 0 2px ${sab ? "#e0533d" : "#4a2c12"}`,
+            }}
           >
-            {roleLabel(p.role)}
-          </span>
-        </div>
-      ))}
-    </div>
+            <img
+              src={getAvatarUrl(p.avatarId)}
+              alt=""
+              className="h-10 w-10 shrink-0 rounded-[2px] bg-[#3a230f]"
+            />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="truncate text-[20px] leading-none">{p.nickname}</span>
+              <span
+                className="text-[16px] leading-none"
+                style={{ color: sab ? "#ff8f7d" : "#f2b51f" }}
+              >
+                {roleLabel(p.role)}
+              </span>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

@@ -27,14 +27,30 @@ function sanitizeAvatarId(id: number): number {
   return Math.min(MAX_AVATAR_ID, Math.max(MIN_AVATAR_ID, Math.round(id)));
 }
 
+// Bots never heartbeat; this keeps them out of the inactivity sweep.
+const BOT_HEARTBEAT = Number.MAX_SAFE_INTEGER;
+const BOT_NAMES = [
+  "Borys",
+  "Grzmot",
+  "Kilofek",
+  "Bruno",
+  "Dratwa",
+  "Kruk",
+  "Bodo",
+  "Ruda",
+  "Mruk",
+  "Wiertło",
+];
+
+// A room with no humans left is gone, bots included.
 async function cleanRoomIfEmpty(ctx: MutationCtx, roomId: Id<"rooms">) {
   const remaining = await ctx.db
     .query("players")
     .withIndex("by_roomId", (q) => q.eq("roomId", roomId))
-    .take(1);
-  if (remaining.length === 0) {
-    await ctx.db.delete(roomId);
-  }
+    .take(11);
+  if (remaining.some((p) => !p.isBot)) return;
+  for (const bot of remaining) await ctx.db.delete(bot._id);
+  if (await ctx.db.get(roomId)) await ctx.db.delete(roomId);
 }
 
 export const create = mutation({
@@ -175,15 +191,16 @@ export const leave = mutation({
     const remaining = await ctx.db
       .query("players")
       .withIndex("by_roomId", (q) => q.eq("roomId", args.roomId))
-      .take(10);
+      .take(11);
+    const humans = remaining.filter((p) => !p.isBot);
 
-    if (remaining.length === 0) {
-      await ctx.db.delete(args.roomId);
+    if (humans.length === 0) {
+      await cleanRoomIfEmpty(ctx, args.roomId);
       return;
     }
 
     if (wasHost) {
-      const newHost = remaining[0];
+      const newHost = humans[0];
       await ctx.db.patch(newHost._id, { isHost: true });
       await ctx.db.patch(args.roomId, { hostSessionId: newHost.sessionId });
     }
@@ -329,6 +346,7 @@ export const transferHost = mutation({
     const target = await ctx.db.get(args.targetPlayerId);
     if (!target || target.roomId !== args.roomId) throw new Error("PLAYER_NOT_FOUND");
     if (target.sessionId === args.sessionId) throw new Error("CANNOT_TRANSFER_TO_SELF");
+    if (target.isBot) throw new Error("CANNOT_TRANSFER_TO_BOT");
 
     const currentHost = await ctx.db
       .query("players")
@@ -366,16 +384,16 @@ export const cleanupInactivePlayers = internalMutation({
       const remaining = await ctx.db
         .query("players")
         .withIndex("by_roomId", (q) => q.eq("roomId", roomId))
-        .take(10);
+        .take(11);
+      const humans = remaining.filter((p) => !p.isBot);
 
-      if (remaining.length === 0) {
-        const room = await ctx.db.get(roomId);
-        if (room) await ctx.db.delete(roomId);
+      if (humans.length === 0) {
+        await cleanRoomIfEmpty(ctx, roomId);
       } else {
-        const hasHost = remaining.some((p) => p.isHost);
+        const hasHost = humans.some((p) => p.isHost);
         if (!hasHost) {
-          await ctx.db.patch(remaining[0]._id, { isHost: true });
-          await ctx.db.patch(roomId, { hostSessionId: remaining[0].sessionId });
+          await ctx.db.patch(humans[0]._id, { isHost: true });
+          await ctx.db.patch(roomId, { hostSessionId: humans[0].sessionId });
         }
       }
     }
@@ -384,5 +402,42 @@ export const cleanupInactivePlayers = internalMutation({
     if (stalePlayers.length === 50) {
       await ctx.scheduler.runAfter(0, internal.rooms.cleanupInactivePlayers, {});
     }
+  },
+});
+
+// Host-only: seat a bot in the lobby. Bots play their own turns on the server
+// (games.botTurn) and are removed with kickPlayer like anyone else.
+export const addBot = mutation({
+  args: { sessionId: v.string(), roomId: v.id("rooms") },
+  handler: async (ctx, args) => {
+    const room = await ctx.db.get(args.roomId);
+    if (!room) throw new Error("ROOM_NOT_FOUND");
+    if (room.hostSessionId !== args.sessionId) throw new Error("NOT_HOST");
+    if (room.status !== "waiting") throw new Error("GAME_ALREADY_STARTED");
+
+    const players = await ctx.db
+      .query("players")
+      .withIndex("by_roomId", (q) => q.eq("roomId", room._id))
+      .take(11);
+    if (players.length >= room.settings.maxPlayers) throw new Error("ROOM_FULL");
+
+    const takenNames = new Set(players.map((p) => p.nickname));
+    const nickname = BOT_NAMES.find((n) => !takenNames.has(n)) ?? `Bot ${players.length + 1}`;
+    const takenAvatars = new Set(players.map((p) => p.avatarId));
+    const free = [1, 2, 3, 4, 5, 6, 7, 8].filter((a) => !takenAvatars.has(a));
+    const pool = free.length > 0 ? free : [1, 2, 3, 4, 5, 6, 7, 8];
+    const avatarId = pool[Math.floor(Math.random() * pool.length)];
+
+    await ctx.db.insert("players", {
+      roomId: room._id,
+      // Never shown to clients; nobody can act as a bot.
+      sessionId: `bot:${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`,
+      nickname,
+      avatarId,
+      isHost: false,
+      isBot: true,
+      lastHeartbeat: BOT_HEARTBEAT,
+    });
+    return null;
   },
 });

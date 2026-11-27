@@ -1,4 +1,6 @@
+import { getAvatarUrl } from "../../lib/avatar.js";
 import { useTranslation } from "../../lib/locale.js";
+import { PixelIcon } from "../ui/PixelIcon.js";
 import { Overlay } from "./Overlay.js";
 import { useGameLabels } from "./labels.js";
 import type { PublicPlayer } from "./types.js";
@@ -20,35 +22,56 @@ export function FinishedOverlay({ players, isHost, onReturn }: Props) {
   const winners = sorted.filter((p) => (p.totalGold ?? 0) === topGold);
 
   return (
-    <Overlay>
-      <p className="text-3xl sm:text-4xl font-bold text-[#1e0e04]">{m.game_finished_title()}</p>
-      <p className="text-xl text-[#15803d] font-bold">
+    <Overlay label={m.game_finished_title()}>
+      <h2 className="m-0 text-[48px] font-normal leading-none text-[#f2b51f]">
+        {m.game_finished_title()}
+      </h2>
+      <p className="m-0 text-[24px] text-[#e6cfa6]">
         {winners.length === 1
           ? m.game_winner({ name: winners[0].nickname, gold: topGold })
           : m.game_tie({ gold: topGold })}
       </p>
-      <p className="text-[#5a360a] font-bold mt-1">{m.game_standings()}</p>
-      <div className="flex flex-col gap-1 w-full">
-        {sorted.map((p, i) => (
-          <div
-            key={p._id}
-            className="flex items-center justify-between bg-[#f8f0e0] border-2 border-[#c69c6d] rounded-lg px-3 py-1.5"
-          >
-            <span className="font-bold text-[#1e0e04] truncate">
-              {i + 1}. {p.nickname}{" "}
-              <span className="text-xs text-[#a67c52]">({roleLabel(p.role)})</span>
-            </span>
-            <span className="font-bold text-[#b8860b]">
-              💰 {m.game_gold_amount({ gold: p.totalGold ?? 0 })}
-            </span>
-          </div>
-        ))}
-      </div>
+      <h3 className="mine-label m-0 mt-1 font-normal">{m.game_standings()}</h3>
+      <ol className="m-0 flex w-full list-none flex-col gap-2 p-0">
+        {sorted.map((p, i) => {
+          const winner = (p.totalGold ?? 0) === topGold;
+          return (
+            <li
+              key={p._id}
+              className="flex items-center gap-3 rounded-[4px] border-2 border-[#0b0602] px-2 py-1.5"
+              style={{
+                background: winner ? "#3b2a0e" : "#2a180a",
+                boxShadow: `inset 0 0 0 2px ${winner ? "#f2b51f" : "#4a2c12"}`,
+              }}
+            >
+              <span className="w-7 text-right text-[24px] text-[#c9ad85]">{i + 1}.</span>
+              <img
+                src={getAvatarUrl(p.avatarId)}
+                alt=""
+                className="h-10 w-10 rounded-[2px] bg-[#3a230f]"
+              />
+              <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+                <span className="truncate text-[20px] leading-none">{p.nickname}</span>
+                <span
+                  className="text-[16px] leading-none"
+                  style={{ color: p.role === "saboteur" ? "#ff8f7d" : "#c9ad85" }}
+                >
+                  {roleLabel(p.role)}
+                </span>
+              </span>
+              <span className="flex items-center gap-1.5 text-[24px] text-[#f2b51f]">
+                <PixelIcon name="nugget" size={20} />
+                {m.game_gold_amount({ gold: p.totalGold ?? 0 })}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
       {isHost && (
         <button
           type="button"
           onClick={onReturn}
-          className="mt-2 px-8 py-3 bg-[#22c55e] text-white font-bold text-xl rounded-xl border-4 border-[#14532d] cursor-pointer uppercase tracking-widest"
+          className="mine-btn mine-btn-gold mt-1 min-w-56 text-[28px]"
         >
           {m.game_return_lobby()}
         </button>

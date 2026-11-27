@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as botLogic from "../botLogic.js";
 import type * as crons from "../crons.js";
 import type * as gameData from "../gameData.js";
 import type * as gameLogic from "../gameLogic.js";
@@ -17,6 +18,7 @@ import type * as rooms from "../rooms.js";
 import type { ApiFromModules, FilterApi, FunctionReference } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  botLogic: typeof botLogic;
   crons: typeof crons;
   gameData: typeof gameData;
   gameLogic: typeof gameLogic;
