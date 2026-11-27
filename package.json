@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "shots": "node scripts/screenshots.mjs",
     "preview": "vp preview",
-    "prepare": "vp config"
+    "prepare": "vp config",
+    "deploy": "convex deploy --cmd \"npm run build\" && wrangler deploy"
   },
   "dependencies": {
     "@convex-dev/rate-limiter": "^0.4.3",
@@ -44,7 +45,8 @@
     "typescript-eslint": "^8.59.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@latest",
     "vite-plus": "latest",
-    "vitest": "npm:@voidzero-dev/vite-plus-test@latest"
+    "vitest": "npm:@voidzero-dev/vite-plus-test@latest",
+    "wrangler": "^4.161.0"
   },
   "overrides": {
     "vite": "npm:@voidzero-dev/vite-plus-core@latest",
