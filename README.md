@@ -62,3 +62,7 @@ Board geometry and placement rules. The Convex functions aren't covered yet.
 ## Status
 
 Playable start to finish. The art is my own placeholder work and it looks like it - that's the next thing, along with actually deploying it somewhere.
+
+## License and credits
+
+Unofficial, non-commercial fan project, not affiliated with AMIGO Spiele. Saboteur is a card game by Frederic Moyersoen, published by AMIGO; this repository reimplements its rules and uses none of the original art. The code and the art made for this project are under the [MIT License](LICENSE). Asset sources are listed in [CREDITS.md](CREDITS.md).

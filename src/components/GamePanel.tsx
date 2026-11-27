@@ -7,18 +7,24 @@ import { useTranslation } from "../lib/locale.js";
 import * as messages from "../paraglide/messages.js";
 import { useLobbyStore } from "../store/lobbyStore.js";
 import { getSessionId } from "../lib/session.js";
+import { errorCode } from "../lib/errors.js";
 import { AvatarPicker } from "./game/AvatarPicker.js";
 
 type Tab = "create" | "join";
 
 function errorToMessage(err: unknown): string {
-  if (err instanceof Error) {
-    const msg = err.message;
-    if (msg.includes("ROOM_NOT_FOUND")) return messages.panel_error_not_found();
-    if (msg.includes("ROOM_FULL")) return messages.panel_error_full();
-    if (msg.includes("GAME_ALREADY_STARTED")) return messages.panel_error_started();
+  switch (errorCode(err)) {
+    case "ROOM_NOT_FOUND":
+      return messages.panel_error_not_found();
+    case "ROOM_FULL":
+      return messages.panel_error_full();
+    case "GAME_ALREADY_STARTED":
+      return messages.panel_error_started();
+    case "RATE_LIMITED":
+      return messages.panel_error_rate_limited();
+    default:
+      return messages.panel_error_generic();
   }
-  return messages.panel_error_generic();
 }
 
 export default function GamePanel() {

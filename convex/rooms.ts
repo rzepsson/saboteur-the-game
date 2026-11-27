@@ -1,8 +1,9 @@
 import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { enforceRateLimit } from "./rateLimits";
 
 const CODE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const HEARTBEAT_TIMEOUT_MS = 45_000;
@@ -51,7 +52,56 @@ async function cleanRoomIfEmpty(ctx: MutationCtx, roomId: Id<"rooms">) {
   if (remaining.some((p) => !p.isBot)) return;
   for (const bot of remaining) await ctx.db.delete(bot._id);
   if (await ctx.db.get(roomId)) await ctx.db.delete(roomId);
+  // Its game and cards would otherwise stay in the database forever.
+  await ctx.scheduler.runAfter(0, internal.rooms.purgeRoomGames, { roomId });
 }
+
+const PURGE_BATCH = 500;
+
+// Deletes every game of a removed room with its cards, in batches that
+// reschedule themselves so each run stays inside transaction limits.
+export const purgeRoomGames = internalMutation({
+  args: { roomId: v.id("rooms") },
+  handler: async (ctx, args) => {
+    const game = await ctx.db
+      .query("games")
+      .withIndex("by_roomId", (q) => q.eq("roomId", args.roomId))
+      .first();
+    if (!game) return null;
+
+    const cards = await ctx.db
+      .query("gameCards")
+      .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
+      .take(PURGE_BATCH);
+    for (const card of cards) await ctx.db.delete(card._id);
+    if (cards.length < PURGE_BATCH) await ctx.db.delete(game._id);
+
+    await ctx.scheduler.runAfter(0, internal.rooms.purgeRoomGames, args);
+    return null;
+  },
+});
+
+// One-off sweep for games left behind before purgeRoomGames existed:
+// npx convex run rooms:purgeOrphanedGames '{"cursor":null}'
+export const purgeOrphanedGames = internalMutation({
+  args: { cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, args) => {
+    const page = await ctx.db.query("games").paginate({ numItems: 100, cursor: args.cursor });
+    const orphanedRooms = new Set<Id<"rooms">>();
+    for (const game of page.page) {
+      if (!(await ctx.db.get(game.roomId))) orphanedRooms.add(game.roomId);
+    }
+    for (const roomId of orphanedRooms) {
+      await ctx.scheduler.runAfter(0, internal.rooms.purgeRoomGames, { roomId });
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.rooms.purgeOrphanedGames, {
+        cursor: page.continueCursor,
+      });
+    }
+    return orphanedRooms.size;
+  },
+});
 
 export const create = mutation({
   args: {
@@ -60,6 +110,8 @@ export const create = mutation({
     avatarId: v.number(),
   },
   handler: async (ctx, args) => {
+    await enforceRateLimit(ctx, "createRoom", args.sessionId);
+    await enforceRateLimit(ctx, "createRoomGlobal");
     const nickname = sanitizeNickname(args.nickname);
     const avatarId = sanitizeAvatarId(args.avatarId);
 
@@ -117,6 +169,7 @@ export const join = mutation({
     code: v.string(),
   },
   handler: async (ctx, args) => {
+    await enforceRateLimit(ctx, "joinRoom", args.sessionId);
     const normalizedCode = args.code.trim().toUpperCase();
     const nickname = sanitizeNickname(args.nickname);
     const avatarId = sanitizeAvatarId(args.avatarId);
@@ -126,8 +179,8 @@ export const join = mutation({
       .withIndex("by_code", (q) => q.eq("code", normalizedCode))
       .unique();
 
-    if (!room) throw new Error("ROOM_NOT_FOUND");
-    if (room.status !== "waiting") throw new Error("GAME_ALREADY_STARTED");
+    if (!room) throw new ConvexError("ROOM_NOT_FOUND");
+    if (room.status !== "waiting") throw new ConvexError("GAME_ALREADY_STARTED");
 
     const players = await ctx.db
       .query("players")
@@ -144,7 +197,7 @@ export const join = mutation({
       return { code: room.code };
     }
 
-    if (players.length >= room.settings.maxPlayers) throw new Error("ROOM_FULL");
+    if (players.length >= room.settings.maxPlayers) throw new ConvexError("ROOM_FULL");
 
     const existingPlayer = await ctx.db
       .query("players")
@@ -241,8 +294,8 @@ export const updateSettings = mutation({
   },
   handler: async (ctx, args) => {
     const room = await ctx.db.get(args.roomId);
-    if (!room) throw new Error("ROOM_NOT_FOUND");
-    if (room.hostSessionId !== args.sessionId) throw new Error("NOT_HOST");
+    if (!room) throw new ConvexError("ROOM_NOT_FOUND");
+    if (room.hostSessionId !== args.sessionId) throw new ConvexError("NOT_HOST");
 
     const players = await ctx.db
       .query("players")
@@ -323,8 +376,8 @@ export const kickPlayer = mutation({
   },
   handler: async (ctx, args) => {
     const room = await ctx.db.get(args.roomId);
-    if (!room) throw new Error("ROOM_NOT_FOUND");
-    if (room.hostSessionId !== args.sessionId) throw new Error("NOT_HOST");
+    if (!room) throw new ConvexError("ROOM_NOT_FOUND");
+    if (room.hostSessionId !== args.sessionId) throw new ConvexError("NOT_HOST");
 
     const player = await ctx.db.get(args.targetPlayerId);
     if (!player || player.roomId !== args.roomId || player.isHost) return;
@@ -340,13 +393,13 @@ export const transferHost = mutation({
   },
   handler: async (ctx, args) => {
     const room = await ctx.db.get(args.roomId);
-    if (!room) throw new Error("ROOM_NOT_FOUND");
-    if (room.hostSessionId !== args.sessionId) throw new Error("NOT_HOST");
+    if (!room) throw new ConvexError("ROOM_NOT_FOUND");
+    if (room.hostSessionId !== args.sessionId) throw new ConvexError("NOT_HOST");
 
     const target = await ctx.db.get(args.targetPlayerId);
-    if (!target || target.roomId !== args.roomId) throw new Error("PLAYER_NOT_FOUND");
-    if (target.sessionId === args.sessionId) throw new Error("CANNOT_TRANSFER_TO_SELF");
-    if (target.isBot) throw new Error("CANNOT_TRANSFER_TO_BOT");
+    if (!target || target.roomId !== args.roomId) throw new ConvexError("PLAYER_NOT_FOUND");
+    if (target.sessionId === args.sessionId) throw new ConvexError("CANNOT_TRANSFER_TO_SELF");
+    if (target.isBot) throw new ConvexError("CANNOT_TRANSFER_TO_BOT");
 
     const currentHost = await ctx.db
       .query("players")
@@ -411,15 +464,16 @@ export const addBot = mutation({
   args: { sessionId: v.string(), roomId: v.id("rooms") },
   handler: async (ctx, args) => {
     const room = await ctx.db.get(args.roomId);
-    if (!room) throw new Error("ROOM_NOT_FOUND");
-    if (room.hostSessionId !== args.sessionId) throw new Error("NOT_HOST");
-    if (room.status !== "waiting") throw new Error("GAME_ALREADY_STARTED");
+    if (!room) throw new ConvexError("ROOM_NOT_FOUND");
+    if (room.hostSessionId !== args.sessionId) throw new ConvexError("NOT_HOST");
+    if (room.status !== "waiting") throw new ConvexError("GAME_ALREADY_STARTED");
+    await enforceRateLimit(ctx, "addBot", room._id);
 
     const players = await ctx.db
       .query("players")
       .withIndex("by_roomId", (q) => q.eq("roomId", room._id))
       .take(11);
-    if (players.length >= room.settings.maxPlayers) throw new Error("ROOM_FULL");
+    if (players.length >= room.settings.maxPlayers) throw new ConvexError("ROOM_FULL");
 
     const takenNames = new Set(players.map((p) => p.nickname));
     const nickname = BOT_NAMES.find((n) => !takenNames.has(n)) ?? `Bot ${players.length + 1}`;

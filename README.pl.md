@@ -62,3 +62,7 @@ Geometria planszy i zasady kładzenia kart. Funkcje Convexa jeszcze nieobjęte.
 ## Status
 
 Da się przejść od początku do końca. Grafiki są moje i placeholderowe, i widać to - to następna rzecz do zrobienia, razem z wrzuceniem tego gdzieś na produkcję.
+
+## Licencja i autorzy
+
+Nieoficjalny, niekomercyjny projekt fanowski, niezwiązany z AMIGO Spiele. Saboteur to gra karciana Frederica Moyersoena wydana przez AMIGO; to repozytorium odtwarza jej zasady i nie używa żadnych oryginalnych grafik. Kod i grafiki zrobione na potrzeby projektu są na [licencji MIT](LICENSE). Źródła zasobów są w [CREDITS.md](CREDITS.md).

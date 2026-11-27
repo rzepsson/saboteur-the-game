@@ -13,6 +13,7 @@ import type * as crons from "../crons.js";
 import type * as gameData from "../gameData.js";
 import type * as gameLogic from "../gameLogic.js";
 import type * as games from "../games.js";
+import type * as rateLimits from "../rateLimits.js";
 import type * as rooms from "../rooms.js";
 
 import type { ApiFromModules, FilterApi, FunctionReference } from "convex/server";
@@ -23,6 +24,7 @@ declare const fullApi: ApiFromModules<{
   gameData: typeof gameData;
   gameLogic: typeof gameLogic;
   games: typeof games;
+  rateLimits: typeof rateLimits;
   rooms: typeof rooms;
 }>;
 
@@ -46,4 +48,6 @@ export declare const api: FilterApi<typeof fullApi, FunctionReference<any, "publ
  */
 export declare const internal: FilterApi<typeof fullApi, FunctionReference<any, "internal">>;
 
-export declare const components: {};
+export declare const components: {
+  rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
+};

@@ -12,6 +12,7 @@
     "prepare": "vp config"
   },
   "dependencies": {
+    "@convex-dev/rate-limiter": "^0.4.3",
     "@inlang/paraglide-js": "^2.19.0",
     "@inlang/paraglide-vite": "^1.4.0",
     "@react-three/drei": "^10.7.9",

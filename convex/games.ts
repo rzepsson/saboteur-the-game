@@ -1,6 +1,6 @@
 import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { v, type Infer } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -105,7 +105,7 @@ async function dealRound(
   opts: { createGold: boolean; existingGoldDeck?: Id<"gameCards">[] },
 ): Promise<void> {
   const game = await ctx.db.get(gameId);
-  if (!game) throw new Error("GAME_NOT_FOUND");
+  if (!game) throw new ConvexError("GAME_NOT_FOUND");
   const n = players.length;
 
   // Roles
@@ -367,9 +367,9 @@ async function finalizeMove(
   },
 ): Promise<void> {
   const game = await ctx.db.get(gameId);
-  if (!game) throw new Error("GAME_NOT_FOUND");
+  if (!game) throw new ConvexError("GAME_NOT_FOUND");
   const room = await ctx.db.get(game.roomId);
-  if (!room) throw new Error("ROOM_NOT_FOUND");
+  if (!room) throw new ConvexError("ROOM_NOT_FOUND");
   const players = await loadPlayersInOrder(ctx, game.playerOrder);
   const n = game.playerOrder.length;
   const callerIndex = game.currentPlayerIndex;
@@ -472,16 +472,16 @@ export const startGame = mutation({
       .query("rooms")
       .withIndex("by_code", (q) => q.eq("code", args.code))
       .unique();
-    if (!room) throw new Error("ROOM_NOT_FOUND");
-    if (room.hostSessionId !== args.sessionId) throw new Error("NOT_HOST");
-    if (room.status !== "waiting") throw new Error("ALREADY_STARTED");
+    if (!room) throw new ConvexError("ROOM_NOT_FOUND");
+    if (room.hostSessionId !== args.sessionId) throw new ConvexError("NOT_HOST");
+    if (room.status !== "waiting") throw new ConvexError("ALREADY_STARTED");
 
     const players = await ctx.db
       .query("players")
       .withIndex("by_roomId", (q) => q.eq("roomId", room._id))
       .collect();
-    if (players.length < 3) throw new Error("NOT_ENOUGH_PLAYERS");
-    if (players.length > 10) throw new Error("TOO_MANY_PLAYERS");
+    if (players.length < 3) throw new ConvexError("NOT_ENOUGH_PLAYERS");
+    if (players.length > 10) throw new ConvexError("TOO_MANY_PLAYERS");
 
     await ctx.db.patch(room._id, { status: "playing" });
 
@@ -559,7 +559,7 @@ async function applyMove(
     card.inFront === true ||
     (card.type !== "tunnel" && card.type !== "action")
   ) {
-    throw new Error("CARD_NOT_IN_HAND");
+    throw new ConvexError("CARD_NOT_IN_HAND");
   }
 
   // Snapshot all cards for subtype lookups.
@@ -577,8 +577,8 @@ async function applyMove(
 
   switch (move.kind) {
     case "place": {
-      if (!isPathCard(card.subtype)) throw new Error("INVALID_CARD_FOR_PLACE");
-      if ((caller.brokenTools ?? []).length > 0) throw new Error("HAS_BROKEN_TOOL");
+      if (!isPathCard(card.subtype)) throw new ConvexError("INVALID_CARD_FOR_PLACE");
+      if ((caller.brokenTools ?? []).length > 0) throw new ConvexError("HAS_BROKEN_TOOL");
 
       const existing = game.boardPlacements.map((p) => ({
         subtype: cardMap.get(p.cardId)?.subtype ?? "start",
@@ -595,7 +595,7 @@ async function applyMove(
         move.x,
         move.y,
       );
-      if (err) throw new Error(err);
+      if (err) throw new ConvexError(err);
 
       board.push({ cardId: card._id, x: move.x, y: move.y, flipped: move.flipped });
       await ctx.db.patch(card._id, { assignedTo: null });
@@ -616,27 +616,27 @@ async function applyMove(
     }
 
     case "broken": {
-      if (!isBrokenTool(card.subtype)) throw new Error("INVALID_CARD");
+      if (!isBrokenTool(card.subtype)) throw new ConvexError("INVALID_CARD");
       const tool = actionDef(card.subtype)?.tools?.[0];
-      if (!tool) throw new Error("INVALID_CARD");
+      if (!tool) throw new ConvexError("INVALID_CARD");
       const target = await ctx.db.get(move.targetPlayerId);
-      if (!target || target.roomId !== room._id) throw new Error("INVALID_TARGET");
+      if (!target || target.roomId !== room._id) throw new ConvexError("INVALID_TARGET");
       const tBroken = target.brokenTools ?? [];
-      if (tBroken.includes(tool)) throw new Error("ALREADY_BROKEN");
-      if (tBroken.length >= 3) throw new Error("MAX_BROKEN_TOOLS");
+      if (tBroken.includes(tool)) throw new ConvexError("ALREADY_BROKEN");
+      if (tBroken.length >= 3) throw new ConvexError("MAX_BROKEN_TOOLS");
       await ctx.db.patch(target._id, { brokenTools: [...tBroken, tool] });
       await ctx.db.patch(card._id, { assignedTo: target._id, inFront: true, revealed: true });
       break;
     }
 
     case "repair": {
-      if (!isRepairTool(card.subtype)) throw new Error("INVALID_CARD");
+      if (!isRepairTool(card.subtype)) throw new ConvexError("INVALID_CARD");
       const tools = actionDef(card.subtype)?.tools ?? [];
-      if (!tools.includes(move.tool)) throw new Error("CANNOT_FIX_TOOL");
+      if (!tools.includes(move.tool)) throw new ConvexError("CANNOT_FIX_TOOL");
       const target = await ctx.db.get(move.targetPlayerId);
-      if (!target || target.roomId !== room._id) throw new Error("INVALID_TARGET");
+      if (!target || target.roomId !== room._id) throw new ConvexError("INVALID_TARGET");
       const tBroken = target.brokenTools ?? [];
-      if (!tBroken.includes(move.tool)) throw new Error("NOT_BROKEN");
+      if (!tBroken.includes(move.tool)) throw new ConvexError("NOT_BROKEN");
       await ctx.db.patch(target._id, {
         brokenTools: tBroken.filter((t) => t !== move.tool),
       });
@@ -662,12 +662,12 @@ async function applyMove(
     }
 
     case "rockfall": {
-      if (card.subtype !== "rockfall") throw new Error("INVALID_CARD");
+      if (card.subtype !== "rockfall") throw new ConvexError("INVALID_CARD");
       const idx = board.findIndex((p) => p.x === move.x && p.y === move.y);
-      if (idx === -1) throw new Error("NO_CARD_THERE");
+      if (idx === -1) throw new ConvexError("NO_CARD_THERE");
       const targetPlacement = board[idx];
       const tc = cardMap.get(targetPlacement.cardId);
-      if (tc?.subtype === "start") throw new Error("CANNOT_REMOVE_START");
+      if (tc?.subtype === "start") throw new ConvexError("CANNOT_REMOVE_START");
       board.splice(idx, 1);
       await ctx.db.patch(targetPlacement.cardId, { assignedTo: null, revealed: false });
       discard.push(targetPlacement.cardId);
@@ -677,8 +677,8 @@ async function applyMove(
     }
 
     case "map": {
-      if (card.subtype !== "map") throw new Error("INVALID_CARD");
-      if (move.goalIndex < 0 || move.goalIndex > 2) throw new Error("BAD_GOAL_INDEX");
+      if (card.subtype !== "map") throw new ConvexError("INVALID_CARD");
+      if (move.goalIndex < 0 || move.goalIndex > 2) throw new ConvexError("BAD_GOAL_INDEX");
       const peeks = caller.peekedGoalIndexes ?? [];
       if (!peeks.includes(move.goalIndex)) {
         await ctx.db.patch(caller._id, { peekedGoalIndexes: [...peeks, move.goalIndex] });
@@ -705,10 +705,10 @@ export const playCard = mutation({
       .query("rooms")
       .withIndex("by_code", (q) => q.eq("code", args.code))
       .unique();
-    if (!room) throw new Error("ROOM_NOT_FOUND");
+    if (!room) throw new ConvexError("ROOM_NOT_FOUND");
 
     const game = await activeGame(ctx, room._id);
-    if (!game || game.status !== "playing") throw new Error("GAME_NOT_PLAYING");
+    if (!game || game.status !== "playing") throw new ConvexError("GAME_NOT_PLAYING");
 
     const caller = await ctx.db
       .query("players")
@@ -716,9 +716,9 @@ export const playCard = mutation({
         q.eq("roomId", room._id).eq("sessionId", args.sessionId),
       )
       .unique();
-    if (!caller) throw new Error("NOT_IN_GAME");
+    if (!caller) throw new ConvexError("NOT_IN_GAME");
     if (game.playerOrder[game.currentPlayerIndex] !== caller._id) {
-      throw new Error("NOT_YOUR_TURN");
+      throw new ConvexError("NOT_YOUR_TURN");
     }
 
     await applyMove(ctx, room, game, caller, args.move);
@@ -880,10 +880,10 @@ export const continueGame = mutation({
       .query("rooms")
       .withIndex("by_code", (q) => q.eq("code", args.code))
       .unique();
-    if (!room) throw new Error("ROOM_NOT_FOUND");
-    if (room.hostSessionId !== args.sessionId) throw new Error("NOT_HOST");
+    if (!room) throw new ConvexError("ROOM_NOT_FOUND");
+    if (room.hostSessionId !== args.sessionId) throw new ConvexError("NOT_HOST");
     const game = await activeGame(ctx, room._id);
-    if (!game) throw new Error("NO_GAME");
+    if (!game) throw new ConvexError("NO_GAME");
     await proceedRound(ctx, game._id);
     return null;
   },
@@ -897,8 +897,8 @@ export const returnToLobby = mutation({
       .query("rooms")
       .withIndex("by_code", (q) => q.eq("code", args.code))
       .unique();
-    if (!room) throw new Error("ROOM_NOT_FOUND");
-    if (room.hostSessionId !== args.sessionId) throw new Error("NOT_HOST");
+    if (!room) throw new ConvexError("ROOM_NOT_FOUND");
+    if (room.hostSessionId !== args.sessionId) throw new ConvexError("NOT_HOST");
 
     const game = await activeGame(ctx, room._id);
     if (game) {
