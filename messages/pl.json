@@ -128,7 +128,11 @@
   "log_rockfall": "{name} wywołał zawał",
   "log_broke": "{name} psuje {tool} graczowi {target}",
   "log_repaired": "{name} naprawia {tool} ({target})",
-  "log_quiet": "{name} odrzucił kartę lub użył mapy",
+  "log_map": "{name} zajrzał pod cel",
+  "log_pass": "{name} odrzucił kartę",
+  "log_timeout": "{name} nie zdążył z ruchem",
+  "log_takeover": "{name} wyszedł, gra za niego bot",
+  "log_returned": "{name} wrócił do gry",
   "log_gold": "Złoto odkryte!",
   "log_stone": "Pod celem tylko kamień",
   "log_round": "Zaczyna się runda {round}",
@@ -139,5 +143,7 @@
   "game_seconds": "{seconds} s",
   "game_pick_tool": "Które narzędzie?",
   "lobby_add_bot": "Dodaj bota",
-  "lobby_bot_badge": "BOT"
+  "lobby_bot_badge": "BOT",
+  "sound_mute": "Wycisz dźwięki",
+  "sound_unmute": "Włącz dźwięki"
 }

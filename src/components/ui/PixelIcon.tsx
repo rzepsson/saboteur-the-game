@@ -16,9 +16,21 @@ export type IconName =
   | "close"
   | "nugget"
   | "bomb"
-  | "slash";
+  | "slash"
+  | "sound"
+  | "soundOff";
+
+const SPEAKER = "M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6z";
 
 const PATHS: Record<IconName, { d: string; fill?: string }[]> = {
+  sound: [{ d: `${SPEAKER}M10 6h1v4h-1zM12 4h1v8h-1zM14 2h1v12h-1z` }],
+  soundOff: [
+    { d: SPEAKER },
+    {
+      d: "M10 5h1v1h-1zM14 5h1v1h-1zM11 6h1v1h-1zM13 6h1v1h-1zM12 7h1v2h-1zM11 9h1v1h-1zM13 9h1v1h-1zM10 10h1v1h-1zM14 10h1v1h-1z",
+      fill: "#e0533d",
+    },
+  ],
   pickaxe: [{ d: "M2 2h9v2H2zM11 3h2v2h-2zM13 5h1v2h-1zM1 4h2v2H1zM7 4h2v10H7z" }],
   lantern: [
     { d: "M6 1h4v1H6zM5 2h6v2H5zM5 4h1v8H5zM10 4h1v8h-1zM4 12h8v2H4z" },

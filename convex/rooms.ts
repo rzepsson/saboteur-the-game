@@ -2,7 +2,8 @@ import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
+import { BOT_HEARTBEAT, handOverToBot, newBotSessionId, reclaimFromBot } from "./games";
 import { enforceRateLimit } from "./rateLimits";
 
 const CODE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -28,8 +29,6 @@ function sanitizeAvatarId(id: number): number {
   return Math.min(MAX_AVATAR_ID, Math.max(MIN_AVATAR_ID, Math.round(id)));
 }
 
-// Bots never heartbeat; this keeps them out of the inactivity sweep.
-const BOT_HEARTBEAT = Number.MAX_SAFE_INTEGER;
 const BOT_NAMES = [
   "Borys",
   "Grzmot",
@@ -56,6 +55,33 @@ async function cleanRoomIfEmpty(ctx: MutationCtx, roomId: Id<"rooms">) {
   await ctx.scheduler.runAfter(0, internal.rooms.purgeRoomGames, { roomId });
 }
 
+// After someone left: close the room when no person is left in it, otherwise
+// make sure one of the people is the host.
+async function settleRoom(ctx: MutationCtx, roomId: Id<"rooms">) {
+  const remaining = await ctx.db
+    .query("players")
+    .withIndex("by_roomId", (q) => q.eq("roomId", roomId))
+    .take(11);
+  const humans = remaining.filter((p) => !p.isBot);
+  if (humans.length === 0) {
+    await cleanRoomIfEmpty(ctx, roomId);
+  } else if (!humans.some((p) => p.isHost)) {
+    await ctx.db.patch(humans[0]._id, { isHost: true });
+    await ctx.db.patch(roomId, { hostSessionId: humans[0].sessionId });
+  }
+}
+
+// Takes a person out of their room. Mid-game a bot keeps their seat instead.
+async function removePlayer(ctx: MutationCtx, player: Doc<"players">, detach: boolean) {
+  const room = await ctx.db.get(player.roomId);
+  if (room?.status === "playing" && (!player.isBot || player.standIn)) {
+    await handOverToBot(ctx, player, detach);
+  } else {
+    await ctx.db.delete(player._id);
+  }
+  await settleRoom(ctx, player.roomId);
+}
+
 const PURGE_BATCH = 500;
 
 // Deletes every game of a removed room with its cards, in batches that
@@ -69,12 +95,20 @@ export const purgeRoomGames = internalMutation({
       .first();
     if (!game) return null;
 
-    const cards = await ctx.db
-      .query("gameCards")
+    const events = await ctx.db
+      .query("gameEvents")
       .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
       .take(PURGE_BATCH);
+    for (const event of events) await ctx.db.delete(event._id);
+    const cards =
+      events.length < PURGE_BATCH
+        ? await ctx.db
+            .query("gameCards")
+            .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
+            .take(PURGE_BATCH)
+        : [];
     for (const card of cards) await ctx.db.delete(card._id);
-    if (cards.length < PURGE_BATCH) await ctx.db.delete(game._id);
+    if (events.length < PURGE_BATCH && cards.length < PURGE_BATCH) await ctx.db.delete(game._id);
 
     await ctx.scheduler.runAfter(0, internal.rooms.purgeRoomGames, args);
     return null;
@@ -120,11 +154,7 @@ export const create = mutation({
       .withIndex("by_sessionId", (q) => q.eq("sessionId", args.sessionId))
       .first();
 
-    if (existingPlayer) {
-      const oldRoomId = existingPlayer.roomId;
-      await ctx.db.delete(existingPlayer._id);
-      await cleanRoomIfEmpty(ctx, oldRoomId);
-    }
+    if (existingPlayer) await removePlayer(ctx, existingPlayer, true);
 
     let code = generateCode();
     while (
@@ -204,11 +234,7 @@ export const join = mutation({
       .withIndex("by_sessionId", (q) => q.eq("sessionId", args.sessionId))
       .first();
 
-    if (existingPlayer) {
-      const oldRoomId = existingPlayer.roomId;
-      await ctx.db.delete(existingPlayer._id);
-      await cleanRoomIfEmpty(ctx, oldRoomId);
-    }
+    if (existingPlayer) await removePlayer(ctx, existingPlayer, true);
 
     await ctx.db.insert("players", {
       roomId: room._id,
@@ -236,27 +262,7 @@ export const leave = mutation({
       )
       .unique();
 
-    if (!player) return;
-
-    const wasHost = player.isHost;
-    await ctx.db.delete(player._id);
-
-    const remaining = await ctx.db
-      .query("players")
-      .withIndex("by_roomId", (q) => q.eq("roomId", args.roomId))
-      .take(11);
-    const humans = remaining.filter((p) => !p.isBot);
-
-    if (humans.length === 0) {
-      await cleanRoomIfEmpty(ctx, args.roomId);
-      return;
-    }
-
-    if (wasHost) {
-      const newHost = humans[0];
-      await ctx.db.patch(newHost._id, { isHost: true });
-      await ctx.db.patch(args.roomId, { hostSessionId: newHost.sessionId });
-    }
+    if (player) await removePlayer(ctx, player, false);
   },
 });
 
@@ -273,9 +279,9 @@ export const heartbeat = mutation({
       )
       .unique();
 
-    if (player) {
-      await ctx.db.patch(player._id, { lastHeartbeat: Date.now() });
-    }
+    if (!player) return;
+    if (player.standIn) await reclaimFromBot(ctx, player);
+    else await ctx.db.patch(player._id, { lastHeartbeat: Date.now() });
   },
 });
 
@@ -378,6 +384,7 @@ export const kickPlayer = mutation({
     const room = await ctx.db.get(args.roomId);
     if (!room) throw new ConvexError("ROOM_NOT_FOUND");
     if (room.hostSessionId !== args.sessionId) throw new ConvexError("NOT_HOST");
+    if (room.status !== "waiting") throw new ConvexError("GAME_ALREADY_STARTED");
 
     const player = await ctx.db.get(args.targetPlayerId);
     if (!player || player.roomId !== args.roomId || player.isHost) return;
@@ -427,28 +434,9 @@ export const cleanupInactivePlayers = internalMutation({
       .withIndex("by_lastHeartbeat", (q) => q.lt("lastHeartbeat", cutoff))
       .take(50);
 
-    const affectedRooms = new Set<Id<"rooms">>();
     for (const player of stalePlayers) {
-      affectedRooms.add(player.roomId);
-      await ctx.db.delete(player._id);
-    }
-
-    for (const roomId of affectedRooms) {
-      const remaining = await ctx.db
-        .query("players")
-        .withIndex("by_roomId", (q) => q.eq("roomId", roomId))
-        .take(11);
-      const humans = remaining.filter((p) => !p.isBot);
-
-      if (humans.length === 0) {
-        await cleanRoomIfEmpty(ctx, roomId);
-      } else {
-        const hasHost = humans.some((p) => p.isHost);
-        if (!hasHost) {
-          await ctx.db.patch(humans[0]._id, { isHost: true });
-          await ctx.db.patch(roomId, { hostSessionId: humans[0].sessionId });
-        }
-      }
+      // An earlier removal in this batch may have closed the room already.
+      if (await ctx.db.get(player._id)) await removePlayer(ctx, player, false);
     }
 
     // H2 fix: if batch was full there may be more stale players — schedule continuation
@@ -485,7 +473,7 @@ export const addBot = mutation({
     await ctx.db.insert("players", {
       roomId: room._id,
       // Never shown to clients; nobody can act as a bot.
-      sessionId: `bot:${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`,
+      sessionId: newBotSessionId(),
       nickname,
       avatarId,
       isHost: false,

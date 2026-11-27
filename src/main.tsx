@@ -4,6 +4,9 @@ import { BrowserRouter } from "react-router-dom";
 import { ConvexProvider, ConvexReactClient } from "convex/react";
 import "./index.css";
 import App from "./App.js";
+import { initSound } from "./lib/sound.js";
+
+initSound();
 
 const convexUrl = import.meta.env.VITE_CONVEX_URL;
 if (!convexUrl) throw new Error("VITE_CONVEX_URL is not set. Add it to .env.local");

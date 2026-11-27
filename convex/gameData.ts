@@ -93,17 +93,40 @@ export const GOLD_CARDS: { value: number; count: number }[] = [
   { value: 3, count: 4 },
 ];
 
-// 11 role cards: 7 miners + 4 saboteurs.
-export const TOTAL_MINER_ROLES = 7;
-export const TOTAL_SABOTEUR_ROLES = 4;
+// Role cards by player count, from the rulebook: one card more than there are
+// players. The spare is set aside unseen, so nobody knows whether the table
+// is one saboteur short.
+const ROLE_CARDS: Record<number, { saboteurs: number; miners: number }> = {
+  3: { saboteurs: 1, miners: 3 },
+  4: { saboteurs: 1, miners: 4 },
+  5: { saboteurs: 2, miners: 4 },
+  6: { saboteurs: 2, miners: 5 },
+  7: { saboteurs: 3, miners: 5 },
+  8: { saboteurs: 3, miners: 6 },
+  9: { saboteurs: 3, miners: 7 },
+  10: { saboteurs: 4, miners: 7 },
+};
 
-// Players -> saboteur count (miners = players - saboteurs). Matches the rulebook.
-export function saboteurCount(numPlayers: number): number {
-  if (numPlayers <= 3) return 1;
-  if (numPlayers <= 5) return 2;
-  if (numPlayers <= 7) return 3;
-  if (numPlayers <= 9) return 3;
-  return 4; // 10
+export function roleCards(numPlayers: number): { saboteurs: number; miners: number } {
+  const clamped = Math.min(10, Math.max(3, numPlayers));
+  return ROLE_CARDS[clamped];
+}
+
+// One role per player, in seat order; the spare card is dropped.
+export function dealRoles(
+  numPlayers: number,
+  random: () => number = Math.random,
+): ("miner" | "saboteur")[] {
+  const { saboteurs, miners } = roleCards(numPlayers);
+  const pool: ("miner" | "saboteur")[] = [
+    ...Array<"saboteur">(saboteurs).fill("saboteur"),
+    ...Array<"miner">(miners).fill("miner"),
+  ];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, numPlayers);
 }
 
 export function handSize(numPlayers: number): number {

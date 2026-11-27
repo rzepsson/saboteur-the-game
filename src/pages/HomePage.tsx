@@ -7,6 +7,7 @@ import { FallbackOnError } from "../components/FallbackOnError.js";
 import { SaboteurLogo } from "../components/game/SaboteurLogo.js";
 import { useTranslation } from "../lib/locale.js";
 import { supportsWebGL } from "../lib/webgl.js";
+import { useAmbience } from "../lib/sound.js";
 
 const HomeScene3D = lazy(() => import("../components/board3d/HomeScene3D.js"));
 
@@ -14,6 +15,7 @@ const HomeScene3D = lazy(() => import("../components/board3d/HomeScene3D.js"));
 // right), the create/join form and the short how-to sit in a column on the left.
 export default function HomePage() {
   useTranslation(); // subscribes to locale changes so child m.*() calls re-render
+  useAmbience();
 
   return (
     <div className="relative min-h-svh font-game text-[#f3e3c3] lg:h-svh">

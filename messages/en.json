@@ -128,7 +128,11 @@
   "log_rockfall": "{name} caused a rockfall",
   "log_broke": "{name} broke {target}'s {tool}",
   "log_repaired": "{name} fixed {target}'s {tool}",
-  "log_quiet": "{name} discarded or used a map",
+  "log_map": "{name} looked under a goal",
+  "log_pass": "{name} discarded a card",
+  "log_timeout": "{name} ran out of time",
+  "log_takeover": "{name} left, a bot plays for them",
+  "log_returned": "{name} is back",
   "log_gold": "Gold found!",
   "log_stone": "Only stone under a goal",
   "log_round": "Round {round} begins",
@@ -139,5 +143,7 @@
   "game_seconds": "{seconds} s",
   "game_pick_tool": "Which tool?",
   "lobby_add_bot": "Add bot",
-  "lobby_bot_badge": "BOT"
+  "lobby_bot_badge": "BOT",
+  "sound_mute": "Mute sounds",
+  "sound_unmute": "Turn sounds on"
 }

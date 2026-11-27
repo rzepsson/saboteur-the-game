@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { useTranslation } from "../../lib/locale.js";
 import { PixelIcon } from "../ui/PixelIcon.js";
+import { SoundToggle } from "../SoundToggle.js";
 import { useGameLabels } from "./labels.js";
 import type { GameState, Role } from "./types.js";
 
@@ -90,34 +91,37 @@ export function GameHeader(props: Props) {
         </div>
       )}
 
-      <button
-        type="button"
-        className="mine-chip pointer-events-auto cursor-pointer"
-        onClick={() => setRoleHidden((h) => !h)}
-        aria-label={roleHidden ? m.game_show_role() : m.game_hide_role()}
-        style={{
-          boxShadow: `inset 0 0 0 2px ${roleHidden ? "#4a2c12" : saboteur ? "#e0533d" : "#c98a12"}`,
-        }}
-      >
-        {roleHidden ? (
-          <PixelIcon name="eyeOff" size={18} />
-        ) : (
-          <>
-            <PixelIcon
-              name={saboteur ? "bomb" : "pickaxe"}
-              size={18}
-              className={saboteur ? "text-[#ff8f7d]" : "text-[#e6cfa6]"}
-            />
-            {!props.compact && <span>{m.game_you_are()}:</span>}
-            <span
-              className={props.compact ? "sr-only" : undefined}
-              style={{ color: saboteur ? "#ff8f7d" : "#f2b51f" }}
-            >
-              {roleLabel(props.myRole)}
-            </span>
-          </>
-        )}
-      </button>
+      <div className="pointer-events-auto flex items-center gap-2">
+        <SoundToggle />
+        <button
+          type="button"
+          className="mine-chip pointer-events-auto cursor-pointer"
+          onClick={() => setRoleHidden((h) => !h)}
+          aria-label={roleHidden ? m.game_show_role() : m.game_hide_role()}
+          style={{
+            boxShadow: `inset 0 0 0 2px ${roleHidden ? "#4a2c12" : saboteur ? "#e0533d" : "#c98a12"}`,
+          }}
+        >
+          {roleHidden ? (
+            <PixelIcon name="eyeOff" size={18} />
+          ) : (
+            <>
+              <PixelIcon
+                name={saboteur ? "bomb" : "pickaxe"}
+                size={18}
+                className={saboteur ? "text-[#ff8f7d]" : "text-[#e6cfa6]"}
+              />
+              {!props.compact && <span>{m.game_you_are()}:</span>}
+              <span
+                className={props.compact ? "sr-only" : undefined}
+                style={{ color: saboteur ? "#ff8f7d" : "#f2b51f" }}
+              >
+                {roleLabel(props.myRole)}
+              </span>
+            </>
+          )}
+        </button>
+      </div>
     </header>
   );
 }

@@ -8,8 +8,10 @@ import { LobbySettings } from "../components/lobby/LobbySettings.js";
 import { LobbyStage } from "../components/lobby/LobbyStage.js";
 import { RoomCodePanel } from "../components/lobby/RoomCodePanel.js";
 import { LanguageSwitcher } from "../components/LanguageSwitcher.js";
+import { SoundToggle } from "../components/SoundToggle.js";
 import { useTranslation } from "../lib/locale.js";
 import { getSessionId } from "../lib/session.js";
+import { play, useAmbience } from "../lib/sound.js";
 
 const HEARTBEAT_INTERVAL_MS = 10_000;
 
@@ -75,9 +77,22 @@ export default function LobbyPage() {
   /* When the host starts the game, every client moves to the game page */
   useEffect(() => {
     if (room && room.status === "playing") {
+      play("start");
       void navigate(`/game/${room.code}`, { replace: true });
     }
   }, [room, navigate]);
+
+  useAmbience();
+
+  /* A pop when someone sits down at the fire, a lower one when they leave */
+  const seenCount = useRef<number | null>(null);
+  useEffect(() => {
+    if (room === undefined || room === null) return;
+    const count = room.players.length;
+    if (seenCount.current !== null && count !== seenCount.current)
+      play(count > seenCount.current ? "join" : "leave");
+    seenCount.current = count;
+  }, [room]);
 
   const [addingBot, setAddingBot] = useState(false);
   const handleAddBot = () => {
@@ -196,7 +211,8 @@ export default function LobbyPage() {
             {m.lobby_scene_subtitle()} ({playerCount}/{room.settings.maxPlayers})
           </span>
         </div>
-        <div className="absolute right-3 top-3 lg:right-6 lg:top-6">
+        <div className="absolute right-3 top-3 flex items-center gap-2 lg:right-6 lg:top-6">
+          <SoundToggle />
           <LanguageSwitcher floating={false} />
         </div>
         {isHost && (

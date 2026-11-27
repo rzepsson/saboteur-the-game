@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { chooseBotMove, type BotView } from "./botLogic";
+import {
+  chooseBotMove,
+  frontierDistance,
+  suspicion,
+  type BotView,
+  type PublicMove,
+} from "./botLogic";
 import { buildBoard, validatePlacement } from "./gameLogic";
 
 const fixed = () => 0.99; // never takes optional gambles
@@ -69,5 +75,62 @@ describe("chooseBotMove", () => {
     );
     expect(move?.kind).toBe("map");
     if (move?.kind === "map") expect([1, 2]).toContain(move.goalIndex);
+  });
+});
+
+describe("frontier and suspicion", () => {
+  const line = (n: number, subtype = "path_horizontal") => [
+    { subtype: "start", x: 0, y: 0, flipped: false },
+    ...Array.from({ length: n }, (_, i) => ({ subtype, x: i + 1, y: 0, flipped: false })),
+  ];
+
+  it("measures the distance from the open tunnel end to the goals", () => {
+    const goals = ["goal_stone", "goal_gold", "goal_stone"];
+    expect(frontierDistance(line(0), goals, [1])).toBe(7);
+    expect(frontierDistance(line(6), goals, [1])).toBe(1);
+    expect(frontierDistance(line(7), goals, [1])).toBe(-1);
+  });
+
+  it("as a saboteur blocks the open end with a dead end", () => {
+    const move = chooseBotMove(
+      view({ role: "saboteur", placements: line(4), hand: [{ id: "d", subtype: "dead_left" }] }),
+    );
+    expect(move).toEqual({ kind: "place", cardId: "d", x: 5, y: 0, flipped: false });
+  });
+
+  it("as a miner clears a dead end out of the way", () => {
+    const placements = [...line(3), { subtype: "dead_horizontal", x: 4, y: 0, flipped: false }];
+    const move = chooseBotMove(view({ placements, hand: [{ id: "r", subtype: "rockfall" }] }));
+    expect(move).toEqual({ kind: "rockfall", cardId: "r", x: 4, y: 0 });
+  });
+
+  it("as a miner breaks the tools of whoever laid dead ends", () => {
+    const history: PublicMove[] = [
+      { actorId: "a", kind: "dig" },
+      { actorId: "b", kind: "deadEnd" },
+    ];
+    expect(suspicion(history).get("b")).toBe(2);
+    const move = chooseBotMove(
+      view({
+        others: [
+          { id: "a", broken: [] },
+          { id: "b", broken: [] },
+        ],
+        history,
+        hand: [{ id: "x", subtype: "broken_cart" }],
+      }),
+    );
+    expect(move).toEqual({ kind: "broken", cardId: "x", targetPlayerId: "b" });
+  });
+
+  it("as a miner mends an honest player rather than throwing the card away", () => {
+    const move = chooseBotMove(
+      view({
+        others: [{ id: "a", broken: ["lantern"] }],
+        history: [{ actorId: "a", kind: "dig" }],
+        hand: [{ id: "f", subtype: "repair_lantern" }],
+      }),
+    );
+    expect(move).toEqual({ kind: "repair", cardId: "f", targetPlayerId: "a", tool: "lantern" });
   });
 });

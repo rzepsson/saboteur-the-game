@@ -4,8 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import type { Tool } from "../../lib/cards.js";
 import { useTranslation } from "../../lib/locale.js";
 import { PixelIcon } from "../ui/PixelIcon.js";
-import type { GoalState } from "./types.js";
-import type { LogEntry } from "./useEventLog.js";
+import type { GoalState, LogEntry } from "./types.js";
 
 export function GoalsPanel({
   goals,
@@ -62,12 +61,17 @@ export function GoalsPanel({
 
 const DOT: Record<LogEntry["kind"], string> = {
   dig: "#4ade80",
+  deadEnd: "#e0533d",
   rockfall: "#9a9286",
   broke: "#e0533d",
   repaired: "#38bdf8",
-  quiet: "#a78bfa",
+  map: "#a78bfa",
+  pass: "#a78bfa",
+  timeout: "#ff9b3d",
   goal: "#f2b51f",
   round: "#f2b51f",
+  takeover: "#9a9286",
+  returned: "#4ade80",
 };
 
 function useLogText() {
@@ -75,17 +79,28 @@ function useLogText() {
   const tool = (t: Tool) =>
     t === "pickaxe" ? m.tool_pickaxe() : t === "lantern" ? m.tool_lantern() : m.tool_cart();
   return (e: LogEntry) => {
+    const name = e.actor;
     switch (e.kind) {
       case "dig":
-        return e.deadEnd ? m.log_dead_end({ name: e.actor }) : m.log_dig({ name: e.actor });
+        return m.log_dig({ name });
+      case "deadEnd":
+        return m.log_dead_end({ name });
       case "rockfall":
-        return m.log_rockfall({ name: e.actor });
+        return m.log_rockfall({ name });
       case "broke":
-        return m.log_broke({ name: e.actor, target: e.target, tool: tool(e.tool) });
+        return m.log_broke({ name, target: e.target, tool: tool(e.tool as Tool) });
       case "repaired":
-        return m.log_repaired({ name: e.actor, target: e.target, tool: tool(e.tool) });
-      case "quiet":
-        return m.log_quiet({ name: e.actor });
+        return m.log_repaired({ name, target: e.target, tool: tool(e.tool as Tool) });
+      case "map":
+        return m.log_map({ name });
+      case "pass":
+        return m.log_pass({ name });
+      case "timeout":
+        return m.log_timeout({ name });
+      case "takeover":
+        return m.log_takeover({ name });
+      case "returned":
+        return m.log_returned({ name });
       case "goal":
         return e.gold ? m.log_gold() : m.log_stone();
       case "round":

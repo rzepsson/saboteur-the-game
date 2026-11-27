@@ -6,6 +6,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import {
   ACTION_CARDS,
   actionDef,
+  dealRoles,
   GOAL_GOLD,
   GOAL_STONE,
   GOLD_CARDS,
@@ -14,7 +15,7 @@ import {
   isPathCard,
   isRepairTool,
   PATH_CARDS,
-  saboteurCount,
+  pathDef,
   saboteurGoldTarget,
 } from "./gameData";
 import {
@@ -24,11 +25,19 @@ import {
   START_POSITION,
   validatePlacement,
 } from "./gameLogic";
-import { chooseBotMove } from "./botLogic";
+import { chooseBotMove, type PublicMove } from "./botLogic";
 
 const ROUND_END_DELAY_MS = 12_000;
 // How long a bot "thinks" before moving (plus up to a second of jitter).
 const BOT_THINK_MS = 1_500;
+// Entries returned by getGameLog.
+const LOG_LENGTH = 30;
+// Enough events to cover one round (a 67-card deck) with room to spare.
+const HISTORY_LIMIT = 200;
+// Bots never heartbeat; this keeps them out of the inactivity sweep.
+export const BOT_HEARTBEAT = Number.MAX_SAFE_INTEGER;
+export const newBotSessionId = () =>
+  `bot:${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
 
 // Arm the timeout for a new turn, and let a bot move if it is theirs.
 async function scheduleTurn(
@@ -53,6 +62,19 @@ async function scheduleTurn(
 type Team = "miners" | "saboteurs";
 
 // ── helpers ────────────────────────────────────────────────────────────────
+
+type EventFields = Omit<Doc<"gameEvents">, "_id" | "_creationTime" | "gameId" | "round">;
+
+// Append one entry to the public move log.
+async function logEvent(
+  ctx: MutationCtx,
+  game: { _id: Id<"games">; round: number },
+  fields: EventFields,
+): Promise<void> {
+  await ctx.db.insert("gameEvents", { gameId: game._id, round: game.round, ...fields });
+}
+
+const who = (p: Doc<"players">) => ({ actorId: p._id, actorName: p.nickname });
 
 function shuffle<T>(arr: T[]): T[] {
   const a = [...arr];
@@ -109,11 +131,7 @@ async function dealRound(
   const n = players.length;
 
   // Roles
-  const sabs = saboteurCount(n);
-  const roles = shuffle([
-    ...Array<"saboteur">(sabs).fill("saboteur"),
-    ...Array<"miner">(n - sabs).fill("miner"),
-  ]);
+  const roles = dealRoles(n);
   for (let i = 0; i < n; i++) {
     await ctx.db.insert("gameCards", {
       gameId,
@@ -237,6 +255,7 @@ async function dealRound(
     status: "playing",
     roundResult: undefined,
   });
+  await logEvent(ctx, { _id: gameId, round }, { kind: "round" });
 
   await scheduleTurn(
     ctx,
@@ -463,6 +482,41 @@ async function finalizeMove(
   }
 }
 
+// A person left mid-game: a bot keeps their seat, hand and score so the others
+// don't sit through their turns. `detach` also releases their session, for
+// when they have moved on to another room.
+export async function handOverToBot(
+  ctx: MutationCtx,
+  player: Doc<"players">,
+  detach: boolean,
+): Promise<void> {
+  await ctx.db.patch(player._id, {
+    isBot: true,
+    standIn: true,
+    isHost: false,
+    lastHeartbeat: BOT_HEARTBEAT,
+    ...(detach ? { sessionId: newBotSessionId() } : {}),
+  });
+  if (player.standIn) return;
+
+  const game = await activeGame(ctx, player.roomId);
+  if (!game) return;
+  await logEvent(ctx, game, { kind: "takeover", ...who(player) });
+  if (game.status === "playing" && game.playerOrder[game.currentPlayerIndex] === player._id) {
+    await ctx.scheduler.runAfter(BOT_THINK_MS, internal.games.botTurn, {
+      gameId: game._id,
+      turnSerial: game.turnSerial,
+    });
+  }
+}
+
+// They came back to the game page: give them their seat again.
+export async function reclaimFromBot(ctx: MutationCtx, player: Doc<"players">): Promise<void> {
+  await ctx.db.patch(player._id, { isBot: false, standIn: undefined, lastHeartbeat: Date.now() });
+  const game = await activeGame(ctx, player.roomId);
+  if (game) await logEvent(ctx, game, { kind: "returned", ...who(player) });
+}
+
 // ── mutations ────────────────────────────────────────────────────────────────
 
 export const startGame = mutation({
@@ -604,11 +658,17 @@ async function applyMove(
         [...existing, { subtype: card.subtype, x: move.x, y: move.y, flipped: move.flipped }],
         goalSubtypes,
       );
+      const deadEnd = !(pathDef(card.subtype)?.connected ?? true);
+      await logEvent(ctx, game, { kind: deadEnd ? "deadEnd" : "dig", ...who(caller) });
+
       const reached = reachedGoalIndexes(newBoard);
       for (const gi of reached) {
         const gid = game.goalCardIds[gi];
         const gc = cardMap.get(gid);
-        if (gc && !gc.revealed) await ctx.db.patch(gid, { revealed: true });
+        if (gc && !gc.revealed) {
+          await ctx.db.patch(gid, { revealed: true });
+          await logEvent(ctx, game, { kind: "goal", gold: gc.subtype === GOAL_GOLD });
+        }
       }
       const goldIndex = goalSubtypes.findIndex((s) => s === GOAL_GOLD);
       goldWin = goldIndex !== -1 && reached.includes(goldIndex);
@@ -626,6 +686,13 @@ async function applyMove(
       if (tBroken.length >= 3) throw new ConvexError("MAX_BROKEN_TOOLS");
       await ctx.db.patch(target._id, { brokenTools: [...tBroken, tool] });
       await ctx.db.patch(card._id, { assignedTo: target._id, inFront: true, revealed: true });
+      await logEvent(ctx, game, {
+        kind: "broke",
+        ...who(caller),
+        targetId: target._id,
+        targetName: target.nickname,
+        tool,
+      });
       break;
     }
 
@@ -658,6 +725,13 @@ async function applyMove(
       }
       await ctx.db.patch(card._id, { assignedTo: null, revealed: true });
       discard.push(card._id);
+      await logEvent(ctx, game, {
+        kind: "repaired",
+        ...who(caller),
+        targetId: target._id,
+        targetName: target.nickname,
+        tool: move.tool,
+      });
       break;
     }
 
@@ -673,6 +747,11 @@ async function applyMove(
       discard.push(targetPlacement.cardId);
       await ctx.db.patch(card._id, { assignedTo: null, revealed: true });
       discard.push(card._id);
+      await logEvent(ctx, game, {
+        kind: "rockfall",
+        ...who(caller),
+        removedDeadEnd: !(pathDef(tc?.subtype ?? "")?.connected ?? true),
+      });
       break;
     }
 
@@ -685,12 +764,14 @@ async function applyMove(
       }
       await ctx.db.patch(card._id, { assignedTo: null, revealed: true });
       discard.push(card._id);
+      await logEvent(ctx, game, { kind: "map", ...who(caller) });
       break;
     }
 
     case "pass": {
       await ctx.db.patch(card._id, { assignedTo: null, revealed: false });
       discard.push(card._id);
+      await logEvent(ctx, game, { kind: "pass", ...who(caller) });
       break;
     }
   }
@@ -751,6 +832,8 @@ export const turnTimeout = internalMutation({
       await ctx.db.patch(hand[0]._id, { assignedTo: null, revealed: false });
       discard.push(hand[0]._id);
     }
+    const caller = await ctx.db.get(callerId);
+    if (caller) await logEvent(ctx, game, { kind: "timeout", ...who(caller) });
 
     await finalizeMove(ctx, game._id, {
       deck: [...game.deckCardIds],
@@ -761,6 +844,34 @@ export const turnTimeout = internalMutation({
     });
   },
 });
+
+const PUBLIC_KINDS = new Set<string>([
+  "dig",
+  "deadEnd",
+  "rockfall",
+  "broke",
+  "repaired",
+  "map",
+  "pass",
+]);
+
+// This round's public moves, oldest first, for a bot to judge the others by.
+async function roundHistory(ctx: MutationCtx, game: Doc<"games">): Promise<PublicMove[]> {
+  const recent = await ctx.db
+    .query("gameEvents")
+    .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
+    .order("desc")
+    .take(HISTORY_LIMIT);
+  return recent
+    .filter((e) => e.round === game.round && e.actorId && PUBLIC_KINDS.has(e.kind))
+    .reverse()
+    .map((e) => ({
+      actorId: e.actorId!,
+      kind: e.kind as PublicMove["kind"],
+      targetId: e.targetId,
+      removedDeadEnd: e.removedDeadEnd,
+    }));
+}
 
 // A bot's move: build what it can see, let botLogic decide, apply it like a
 // person's move. Falls back to discarding if the chosen move is refused.
@@ -812,6 +923,7 @@ export const botTurn = internalMutation({
       goalSubtypes: game.goalCardIds.map((id) => cardMap.get(id)?.subtype ?? GOAL_STONE),
       knownGoals,
       others,
+      history: await roundHistory(ctx, game),
       random: Math.random,
     });
     if (!move) return null;
@@ -907,6 +1019,11 @@ export const returnToLobby = mutation({
         .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
         .collect();
       for (const c of cards) await ctx.db.delete(c._id);
+      const events = await ctx.db
+        .query("gameEvents")
+        .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
+        .collect();
+      for (const e of events) await ctx.db.delete(e._id);
       await ctx.db.delete(game._id);
     }
 
@@ -915,6 +1032,11 @@ export const returnToLobby = mutation({
       .withIndex("by_roomId", (q) => q.eq("roomId", room._id))
       .collect();
     for (const p of players) {
+      // A bot that stood in for someone who left goes back out with them.
+      if (p.standIn) {
+        await ctx.db.delete(p._id);
+        continue;
+      }
       await ctx.db.patch(p._id, {
         role: undefined,
         brokenTools: undefined,
@@ -1026,6 +1148,35 @@ export const getGameState = query({
       players: playersPublic,
       roundResult: game.roundResult ?? null,
     };
+  },
+});
+
+// Public move log of the current game, newest first.
+export const getGameLog = query({
+  args: { code: v.string() },
+  handler: async (ctx, args) => {
+    const room = await ctx.db
+      .query("rooms")
+      .withIndex("by_code", (q) => q.eq("code", args.code))
+      .unique();
+    if (!room) return [];
+    const game = await activeGame(ctx, room._id);
+    if (!game) return [];
+
+    const events = await ctx.db
+      .query("gameEvents")
+      .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
+      .order("desc")
+      .take(LOG_LENGTH);
+    return events.map((e) => ({
+      id: e._id,
+      kind: e.kind,
+      round: e.round,
+      actor: e.actorName ?? "",
+      target: e.targetName ?? "",
+      tool: e.tool ?? null,
+      gold: e.gold ?? false,
+    }));
   },
 });
 

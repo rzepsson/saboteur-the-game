@@ -10,6 +10,8 @@ export type BoardPlacement = GameState["board"][number];
 export type GoalState = GameState["goals"][number];
 export type RoundResult = NonNullable<GameState["roundResult"]>;
 
+export type LogEntry = FunctionReturnType<typeof api.games.getGameLog>[number];
+
 export type MyHand = NonNullable<FunctionReturnType<typeof api.games.getMyHand>>;
 export type HandCard = MyHand["hand"][number];
 

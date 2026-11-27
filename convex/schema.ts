@@ -24,6 +24,9 @@ export default defineSchema({
     isHost: v.boolean(),
     // Server-driven player added by the host; never heartbeats, never hosts.
     isBot: v.optional(v.boolean()),
+    // A bot playing in place of a person who left mid-game. They take the seat
+    // back by sending a heartbeat; it is removed on the return to the lobby.
+    standIn: v.optional(v.boolean()),
     lastHeartbeat: v.number(),
     // Game state — optional because lobby players exist before a game starts.
     // startGame initializes these for every player in the room.
@@ -75,6 +78,35 @@ export default defineSchema({
   })
     .index("by_roomId", ["roomId"])
     .index("by_roomId_and_status", ["roomId", "status"]),
+
+  // Public move log, one row per event, newest read first. Names are copied in
+  // so an entry still reads right after its player has left.
+  gameEvents: defineTable({
+    gameId: v.id("games"),
+    round: v.number(),
+    kind: v.union(
+      v.literal("dig"),
+      v.literal("deadEnd"),
+      v.literal("rockfall"),
+      v.literal("broke"),
+      v.literal("repaired"),
+      v.literal("map"),
+      v.literal("pass"),
+      v.literal("timeout"),
+      v.literal("goal"),
+      v.literal("round"),
+      v.literal("takeover"),
+      v.literal("returned"),
+    ),
+    actorId: v.optional(v.id("players")),
+    actorName: v.optional(v.string()),
+    targetId: v.optional(v.id("players")),
+    targetName: v.optional(v.string()),
+    tool: v.optional(v.string()),
+    // goal: whether it was the gold. rockfall: whether the removed card was a dead end.
+    gold: v.optional(v.boolean()),
+    removedDeadEnd: v.optional(v.boolean()),
+  }).index("by_gameId", ["gameId"]),
 
   gameCards: defineTable({
     gameId: v.id("games"),

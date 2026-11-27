@@ -18,8 +18,9 @@ import { GameHeader } from "../components/game/GameHeader.js";
 import { PlayersPanel } from "../components/game/PlayersPanel.js";
 import { HandDock } from "../components/game/HandDock.js";
 import { GoalsPanel, LatestLogLine, LogPanel } from "../components/game/SidePanels.js";
-import { useEventLog } from "../components/game/useEventLog.js";
 import { RoundEndOverlay } from "../components/game/RoundEndOverlay.js";
+import { useGameSounds } from "../components/game/useGameSounds.js";
+import { play } from "../lib/sound.js";
 import { FinishedOverlay } from "../components/game/FinishedOverlay.js";
 import type { SelectedKind } from "../components/game/types.js";
 
@@ -37,6 +38,8 @@ export default function GamePage() {
   const state = useQuery(api.games.getGameState, { code: codeStr });
   const myHand = useQuery(api.games.getMyHand, { code: codeStr, sessionId });
   const myRole = useQuery(api.games.getMyRole, { code: codeStr, sessionId });
+  const logQuery = useQuery(api.games.getGameLog, { code: codeStr });
+  const log = logQuery ?? [];
 
   const playCard = useMutation(api.games.playCard);
   const continueGame = useMutation(api.games.continueGame);
@@ -78,7 +81,6 @@ export default function GamePage() {
 
   const remaining = useCountdown(state?.turnDeadline ?? 0, state?.status === "playing");
   const compact = !useMediaQuery("(min-width: 1024px)");
-  const log = useEventLog(state);
 
   // Keyboard: R flips the held tunnel, Esc puts the card back, 1–9 pick a card.
   const hand = myHand?.hand;
@@ -103,6 +105,15 @@ export default function GamePage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [canAct, hand]);
+
+  useGameSounds({
+    log: logQuery,
+    isMyTurn: canAct,
+    remaining,
+    status: state?.status,
+    winningTeam: state?.roundResult?.winningTeam,
+    myRole: myRole?.role ?? null,
+  });
 
   // Loading
   if (
@@ -176,12 +187,14 @@ export default function GamePage() {
       await playCard({ sessionId, code: codeStr, move });
       clearSelection();
     } catch {
+      play("error");
       setError(m.game_error_invalid_move());
     }
   };
 
   const handleSelect = (cardId: Id<"gameCards">) => {
     if (!isMyTurn) return;
+    play("select");
     setRepairTarget(null);
     setFlipped(false);
     setSelectedCardId((prev) => (prev === cardId ? null : cardId));
